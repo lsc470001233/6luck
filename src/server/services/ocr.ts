@@ -1,5 +1,6 @@
 import { DIGIT_GAME_META, validateDigitTicket } from '../../shared/digits';
 import { validateDltTicket } from '../../shared/dlt';
+import { EXT_GAME_META, validateExtTicket } from '../../shared/ext-games';
 import { validateTicket } from '../../shared/ssq';
 import type {
   DigitLotteryType,
@@ -8,6 +9,8 @@ import type {
   DigitTicketEntry,
   DltOcrResult,
   DltTicketEntry,
+  ExtLotteryType,
+  ExtTicketEntry,
   OcrResult,
   TicketEntry,
 } from '../../shared/types';
@@ -654,6 +657,170 @@ export async function recognizeDigitTicketImage(
           : await runExternalVisionOcr(settings, imageBytes, mimeType, systemPrompt, userPrompt);
 
       const parsed = parseDigitOcrResponse(rawText, lotteryType);
+      if (parsed.entries.length === 0 && i < plan.length - 1) {
+        errors.push(`${engine} 未识别出有效${meta.name}号码，已自动回退`);
+        continue;
+      }
+
+      return {
+        ...parsed,
+        warnings: [...errors, ...parsed.warnings],
+        engineUsed: engine,
+        fallbackUsed: i > 0,
+      };
+    } catch (err) {
+      errors.push(`${engine} 识别失败: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  throw new Error(errors.join('；'));
+}
+
+export interface ExtOcrResult {
+  issue: string | null;
+  entries: ExtTicketEntry[];
+  notes: string;
+  warnings: string[];
+  engineUsed: 'workers_ai' | 'external';
+  fallbackUsed: boolean;
+}
+
+function buildExtOcrPrompt(lotteryType: ExtLotteryType): string {
+  const meta = EXT_GAME_META[lotteryType];
+  const example =
+    lotteryType === 'kl8'
+      ? `{ "pick": 5, "numbers": [4, 7, 17, 21, 22], "multiple": 1 }`
+      : lotteryType === 'qlc'
+        ? `{ "numbers": [1, 3, 4, 15, 18, 28, 30], "multiple": 1 }`
+        : `{ "positions": [[6], [9], [9], [3], [9], [1], [14]], "multiple": 1 }`;
+
+  return `你是一个专业的中国彩票“${meta.name}”票面识别助手。
+请仔细识别图片中的${meta.name}彩票信息，并严格仅输出一个 JSON 对象，不要包含额外解释。
+
+JSON 结构：
+{
+  "issue": "期号字符串，如 2026332 或 26142；无法识别时为 null",
+  "entries": [
+    ${example}
+  ],
+  "notes": "如有模糊或不确定的数字请简要说明，否则为空字符串"
+}`;
+}
+
+export function parseExtOcrResponse(
+  rawText: string,
+  lotteryType: ExtLotteryType,
+): {
+  issue: string | null;
+  entries: ExtTicketEntry[];
+  notes: string;
+  warnings: string[];
+} {
+  const meta = EXT_GAME_META[lotteryType];
+  const warnings: string[] = [];
+  let parsed: RawOcrPayload;
+  try {
+    parsed = JSON.parse(extractJsonString(rawText)) as RawOcrPayload;
+  } catch {
+    throw new Error('视觉模型返回结果无法解析为 JSON');
+  }
+
+  const issue = normalizeIssue(parsed.issue);
+  const notes = typeof parsed.notes === 'string' ? parsed.notes.trim() : '';
+  const entries: ExtTicketEntry[] = [];
+
+  if (!Array.isArray(parsed.entries)) {
+    warnings.push(`未在识别结果中找到${meta.name}号码列表`);
+    return { issue, entries, notes, warnings };
+  }
+
+  parsed.entries.forEach((rawItem, idx) => {
+    if (!rawItem || typeof rawItem !== 'object') return;
+    const item = rawItem as Record<string, unknown>;
+    const rawMult = Number(item.multiple ?? 1);
+    const multiple = Number.isInteger(rawMult) && rawMult >= 1 && rawMult <= 99 ? rawMult : 1;
+
+    let entry: ExtTicketEntry;
+    if (lotteryType === 'kl8') {
+      const numbers = toIntArray(item.numbers);
+      const rawPick = Number(item.pick ?? Math.min(numbers.length, 10));
+      const pick = Number.isInteger(rawPick) && rawPick >= 1 && rawPick <= 10 ? rawPick : 5;
+      entry = { lotteryType: 'kl8', pick, numbers, multiple };
+    } else if (lotteryType === 'qlc') {
+      const numbers = toIntArray(item.numbers);
+      entry = { lotteryType: 'qlc', numbers, multiple };
+    } else {
+      let positions: number[][] = [];
+      if (Array.isArray(item.positions)) {
+        positions = item.positions.map((p) => (Array.isArray(p) ? toIntArray(p) : toIntArray([p])));
+      } else if (Array.isArray(item.numbers)) {
+        positions = item.numbers.map((n) => toIntArray([n]));
+      }
+      entry = { lotteryType: 'qxc', positions, multiple };
+    }
+
+    const err = validateExtTicket(entry);
+    if (err) {
+      warnings.push(`第 ${idx + 1} 注识别异常（${err}），已跳过`);
+      return;
+    }
+    entries.push(entry);
+  });
+
+  return { issue, entries, notes, warnings };
+}
+
+export async function recognizeExtTicketImage(
+  ai: Ai,
+  settings: InternalSettings,
+  lotteryType: ExtLotteryType,
+  imageBytes: Uint8Array,
+  mimeType: string,
+): Promise<ExtOcrResult> {
+  const meta = EXT_GAME_META[lotteryType];
+  const hasExternal = Boolean(
+    settings.externalApiBaseUrl && settings.externalApiKey && settings.externalApiModel,
+  );
+
+  type Engine = 'workers_ai' | 'external';
+  let plan: Engine[] = [];
+
+  if (!hasExternal) {
+    if (settings.ocrPriority === 'external_only') {
+      throw new Error('当前设置为“仅使用外部 API”，但尚未完整配置外部 API 参数');
+    }
+    plan = ['workers_ai'];
+  } else {
+    switch (settings.ocrPriority) {
+      case 'external_first':
+        plan = ['external', 'workers_ai'];
+        break;
+      case 'workers_ai_only':
+        plan = ['workers_ai'];
+        break;
+      case 'external_only':
+        plan = ['external'];
+        break;
+      case 'workers_ai_first':
+      default:
+        plan = ['workers_ai', 'external'];
+        break;
+    }
+  }
+
+  const systemPrompt = buildExtOcrPrompt(lotteryType);
+  const userPrompt = `请识别这张${meta.name}彩票票面的期号、玩法、倍数和全部号码，并严格返回 JSON。`;
+  const errors: string[] = [];
+
+  for (let i = 0; i < plan.length; i++) {
+    const engine = plan[i];
+    try {
+      const rawText =
+        engine === 'workers_ai'
+          ? await runWorkersAiOcr(ai, settings.workersAiModel, imageBytes, mimeType, systemPrompt, userPrompt)
+          : await runExternalVisionOcr(settings, imageBytes, mimeType, systemPrompt, userPrompt);
+
+      const parsed = parseExtOcrResponse(rawText, lotteryType);
       if (parsed.entries.length === 0 && i < plan.length - 1) {
         errors.push(`${engine} 未识别出有效${meta.name}号码，已自动回退`);
         continue;

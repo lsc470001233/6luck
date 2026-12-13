@@ -395,3 +395,12 @@ export interface ExtCheckSummary {
   isWinner: boolean;
   floatingPrizeMissing: boolean;
 }
+
+export interface ExtOcrResult {
+  issue: string | null;
+  entries: ExtTicketEntry[];
+  notes: string;
+  warnings: string[];
+  engineUsed: 'workers_ai' | 'external';
+  fallbackUsed: boolean;
+}

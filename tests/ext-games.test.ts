@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { calculateExtEntryPrize, countExtTicketBets } from '../src/shared/ext-games';
 import type { ExtDrawRecord } from '../src/shared/types';
 import { parse500XmlDraws, parseSportteryQxcJson } from '../src/server/services/ext-fetcher';
+import { parseExtOcrResponse } from '../src/server/services/ocr';
 
 const KL8_DRAW: ExtDrawRecord = {
   lotteryType: 'kl8',
@@ -124,5 +125,27 @@ describe('Ext games XML and JSON fetchers', () => {
       mainNumbers: [6, 9, 9, 3, 9, 1, 14],
       floatingPrizes: { '1': 5000000, '2': 311900 },
     });
+  });
+
+  it('parses KL8, QLC, and QXC OCR JSON responses', () => {
+    const kl8 = parseExtOcrResponse(
+      JSON.stringify({ issue: '2026332', entries: [{ pick: 5, numbers: ['04', '07', '17', '21', '22'], multiple: 2 }] }),
+      'kl8',
+    );
+    expect(kl8.entries).toHaveLength(1);
+    expect(kl8.entries[0]).toMatchObject({ lotteryType: 'kl8', pick: 5, multiple: 2 });
+
+    const qlc = parseExtOcrResponse(
+      JSON.stringify({ issue: '26143', entries: [{ numbers: [1, 3, 4, 15, 18, 28, 30], multiple: 1 }] }),
+      'qlc',
+    );
+    expect(qlc.issue).toBe('2026143');
+    expect(qlc.entries).toHaveLength(1);
+
+    const qxc = parseExtOcrResponse(
+      JSON.stringify({ issue: '26142', entries: [{ positions: [[6], [9], [9], [3], [9], [1], [14]], multiple: 1 }] }),
+      'qxc',
+    );
+    expect(qxc.entries).toHaveLength(1);
   });
 });

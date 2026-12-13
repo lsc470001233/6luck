@@ -1,14 +1,22 @@
 import { Camera, Loader2, Lock, Sparkles, Upload } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { DIGIT_GAME_META } from '../../shared/digits';
+import { EXT_GAME_META } from '../../shared/ext-games';
 import type {
   DigitLotteryType,
   DigitOcrResult,
   DltOcrResult,
+  ExtLotteryType,
+  ExtOcrResult,
   LotteryType,
   OcrResult,
 } from '../../shared/types';
-import { ocrDigitTicketImage, ocrDltTicketImage, ocrTicketImage } from '../api';
+import {
+  ocrDigitTicketImage,
+  ocrDltTicketImage,
+  ocrExtTicketImage,
+  ocrTicketImage,
+} from '../api';
 
 interface OcrUploaderProps {
   lotteryType: LotteryType;
@@ -17,6 +25,7 @@ interface OcrUploaderProps {
   onRecognizedSsq: (result: OcrResult) => void;
   onRecognizedDlt: (result: DltOcrResult) => void;
   onRecognizedDigit?: (result: DigitOcrResult) => void;
+  onRecognizedExt?: (result: ExtOcrResult) => void;
 }
 
 export function OcrUploader({
@@ -26,6 +35,7 @@ export function OcrUploader({
   onRecognizedSsq,
   onRecognizedDlt,
   onRecognizedDigit,
+  onRecognizedExt,
 }: OcrUploaderProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
@@ -41,11 +51,14 @@ export function OcrUploader({
   } | null>(null);
 
   const isDigit = lotteryType === 'fc3d' || lotteryType === 'pl3' || lotteryType === 'pl5';
-  const lotteryLabel = isDigit
-    ? DIGIT_GAME_META[lotteryType as DigitLotteryType].name
-    : lotteryType === 'dlt'
-      ? '超级大乐透'
-      : '双色球';
+  const isExt = lotteryType === 'kl8' || lotteryType === 'qlc' || lotteryType === 'qxc';
+  const lotteryLabel = isExt
+    ? EXT_GAME_META[lotteryType as ExtLotteryType].name
+    : isDigit
+      ? DIGIT_GAME_META[lotteryType as DigitLotteryType].name
+      : lotteryType === 'dlt'
+        ? '超级大乐透'
+        : '双色球';
 
   const handleFileChange = async (file: File | undefined) => {
     if (!file) return;
@@ -57,7 +70,18 @@ export function OcrUploader({
 
     setLoading(true);
     try {
-      if (isDigit) {
+      if (isExt) {
+        const res = await ocrExtTicketImage(file, lotteryType as ExtLotteryType);
+        setLastSummary({
+          engineUsed: res.engineUsed,
+          fallbackUsed: res.fallbackUsed,
+          issue: res.issue,
+          count: res.entries.length,
+          notes: res.notes,
+          warnings: res.warnings,
+        });
+        onRecognizedExt?.(res);
+      } else if (isDigit) {
         const res = await ocrDigitTicketImage(file, lotteryType as DigitLotteryType);
         setLastSummary({
           engineUsed: res.engineUsed,

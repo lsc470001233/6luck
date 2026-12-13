@@ -41,6 +41,7 @@ import { syncDrawsToDb } from './services/fetcher';
 import {
   recognizeDigitTicketImage,
   recognizeDltTicketImage,
+  recognizeExtTicketImage,
   recognizeTicketImage,
   testExternalVisionApi,
 } from './services/ocr';
@@ -371,11 +372,13 @@ app.post('/api/ocr', requireAdmin, async (c) => {
   const settings = await getInternalSettings(c.env.DB, getAdminSecret(c.env));
 
   try {
-    const result = isDigitLottery(lotteryType)
-      ? await recognizeDigitTicketImage(c.env.AI, settings, lotteryType, imageBytes, mimeType)
-      : lotteryType === 'dlt'
-        ? await recognizeDltTicketImage(c.env.AI, settings, imageBytes, mimeType)
-        : await recognizeTicketImage(c.env.AI, settings, imageBytes, mimeType);
+    const result = isExtLottery(lotteryType)
+      ? await recognizeExtTicketImage(c.env.AI, settings, lotteryType, imageBytes, mimeType)
+      : isDigitLottery(lotteryType)
+        ? await recognizeDigitTicketImage(c.env.AI, settings, lotteryType, imageBytes, mimeType)
+        : lotteryType === 'dlt'
+          ? await recognizeDltTicketImage(c.env.AI, settings, imageBytes, mimeType)
+          : await recognizeTicketImage(c.env.AI, settings, imageBytes, mimeType);
     return c.json(result);
   } catch (err) {
     return c.json(
@@ -442,6 +445,27 @@ app.post('/api/draws/manual', requireAdmin, async (c) => {
 
   await upsertDraws(c.env.DB, [record]);
   return c.json({ ok: true, draw: record });
+});
+
+// ==================== SEO: robots.txt & sitemap.xml ====================
+app.get('/robots.txt', (c) => {
+  const origin = new URL(c.req.url).origin;
+  const body = `User-agent: *\nAllow: /\nDisallow: /api/\nSitemap: ${origin}/sitemap.xml\n`;
+  return c.text(body, 200, { 'Content-Type': 'text/plain; charset=utf-8' });
+});
+
+app.get('/sitemap.xml', (c) => {
+  const origin = new URL(c.req.url).origin;
+  const paths = ['', '/ssq', '/dlt', '/fc3d', '/pl3', '/pl5', '/kl8', '/qlc', '/qxc'];
+  const today = new Date().toISOString().slice(0, 10);
+  const urls = paths
+    .map(
+      (p) =>
+        `  <url>\n    <loc>${origin}${p}</loc>\n    <lastmod>${today}</lastmod>\n    <changefreq>daily</changefreq>\n    <priority>${p === '' ? '1.0' : '0.8'}</priority>\n  </url>`,
+    )
+    .join('\n');
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>`;
+  return c.text(xml, 200, { 'Content-Type': 'application/xml; charset=utf-8' });
 });
 
 app.all('*', async (c) => {

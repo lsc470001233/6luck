@@ -14,6 +14,7 @@ import type {
   ExtCheckSummary,
   ExtDrawRecord,
   ExtLotteryType,
+  ExtOcrResult,
   ExtTicketEntry,
   LotteryType,
   OcrPriority,
@@ -274,6 +275,20 @@ export async function ocrDigitTicketImage(
   file: File,
   lotteryType: DigitLotteryType,
 ): Promise<DigitOcrResult> {
+  const compressed = await compressImageFile(file);
+  const formData = new FormData();
+  formData.append('image', compressed);
+  formData.append('lotteryType', lotteryType);
+  return requestJson('/api/ocr', {
+    method: 'POST',
+    body: formData,
+  });
+}
+
+export async function ocrExtTicketImage(
+  file: File,
+  lotteryType: ExtLotteryType,
+): Promise<ExtOcrResult> {
   const compressed = await compressImageFile(file);
   const formData = new FormData();
   formData.append('image', compressed);

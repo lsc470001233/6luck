@@ -1,4 +1,6 @@
 import {
+  Bookmark,
+  BookmarkCheck,
   Camera,
   Check,
   Grid2x2,
@@ -27,6 +29,7 @@ import type {
   ExtCheckSummary,
   ExtDrawRecord,
   ExtLotteryType,
+  ExtOcrResult,
   ExtTicketEntry,
   LotteryType,
   OcrResult,
@@ -66,6 +69,7 @@ import { ResultPanel } from './components/ResultPanel';
 import { SettingsModal } from './components/SettingsModal';
 import { StatsAndHistoryPanel } from './components/StatsAndHistoryPanel';
 import { TicketBuilder } from './components/TicketBuilder';
+import { loadWatchlist, saveWatchlist } from './lib/watchlist';
 
 const LOTTERY_TABS: Array<{ id: LotteryType; label: string; activeClass: string }> = [
   { id: 'ssq', label: '双色球', activeClass: 'bg-[#111827] text-white' },
@@ -86,8 +90,33 @@ function isExtGame(t: LotteryType): t is ExtLotteryType {
   return t === 'kl8' || t === 'qlc' || t === 'qxc';
 }
 
+const VALID_LOTTERIES: LotteryType[] = ['ssq', 'dlt', 'fc3d', 'pl3', 'pl5', 'kl8', 'qlc', 'qxc'];
+
+function getLotteryFromPath(): LotteryType {
+  const seg = window.location.pathname.replace(/^\/+|\/+$/g, '').toLowerCase();
+  return VALID_LOTTERIES.includes(seg as LotteryType) ? (seg as LotteryType) : 'ssq';
+}
+
 export default function App() {
-  const [lotteryType, setLotteryType] = useState<LotteryType>('ssq');
+  const [lotteryType, setLotteryType] = useState<LotteryType>(() => getLotteryFromPath());
+  const [watchlistTick, setWatchlistTick] = useState(0);
+  const [watchlistNotice, setWatchlistNotice] = useState('');
+
+  const switchLottery = useCallback((next: LotteryType) => {
+    setLotteryType(next);
+    setCheckError('');
+    setWatchlistNotice('');
+    const targetPath = `/${next}`;
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState(null, '', targetPath);
+    }
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => setLotteryType(getLotteryFromPath());
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   // 双色球状态
   const [ssqDraws, setSsqDraws] = useState<DrawRecord[]>([]);
@@ -341,6 +370,68 @@ export default function App() {
     }
   };
 
+  const handleExtOcr = (result: ExtOcrResult) => {
+    if (!isExt) return;
+    if (result.issue && currentExtDraws.some((d) => d.issue === result.issue)) {
+      setExtIssueMap((prev) => ({ ...prev, [lotteryType]: result.issue! }));
+    }
+    if (result.entries.length > 0) {
+      setExtEntriesMap((prev) => ({
+        ...prev,
+        [lotteryType]: [...prev[lotteryType], ...result.entries],
+      }));
+      setExtSummaryMap((prev) => ({ ...prev, [lotteryType]: null }));
+      setCheckError('');
+    }
+  };
+
+  const savedWatchlistCount = (() => {
+    void watchlistTick;
+    return loadWatchlist<unknown>(lotteryType).length;
+  })();
+
+  const handleSaveWatchlist = () => {
+    if (isExt) saveWatchlist(lotteryType, currentExtEntries);
+    else if (isDigit) saveWatchlist(lotteryType, currentDigitEntries);
+    else if (isDlt) saveWatchlist('dlt', dltEntries);
+    else saveWatchlist('ssq', ssqEntries);
+    setWatchlistTick((t) => t + 1);
+    setWatchlistNotice(`已保存 ${currentCount} 组${currentGameLabel}守号`);
+  };
+
+  const handleLoadWatchlist = () => {
+    if (isExt) {
+      const saved = loadWatchlist<ExtTicketEntry>(lotteryType);
+      if (saved.length > 0) {
+        setExtEntriesMap((prev) => ({ ...prev, [lotteryType]: saved }));
+        setExtSummaryMap((prev) => ({ ...prev, [lotteryType]: null }));
+        setWatchlistNotice(`已载入 ${saved.length} 组守号`);
+      }
+    } else if (isDigit) {
+      const saved = loadWatchlist<DigitTicketEntry>(lotteryType);
+      if (saved.length > 0) {
+        setDigitEntriesMap((prev) => ({ ...prev, [lotteryType]: saved }));
+        setDigitSummaryMap((prev) => ({ ...prev, [lotteryType]: null }));
+        setWatchlistNotice(`已载入 ${saved.length} 组守号`);
+      }
+    } else if (isDlt) {
+      const saved = loadWatchlist<DltTicketEntry>('dlt');
+      if (saved.length > 0) {
+        setDltEntries(saved);
+        setDltSummary(null);
+        setWatchlistNotice(`已载入 ${saved.length} 组守号`);
+      }
+    } else {
+      const saved = loadWatchlist<TicketEntry>('ssq');
+      if (saved.length > 0) {
+        setSsqEntries(saved);
+        setSsqSummary(null);
+        setWatchlistNotice(`已载入 ${saved.length} 组守号`);
+      }
+    }
+    setCheckError('');
+  };
+
   const handleCheck = async () => {
     setCheckError('');
     setChecking(true);
@@ -388,6 +479,10 @@ export default function App() {
       : isDlt
         ? '超级大乐透'
         : '双色球';
+
+  useEffect(() => {
+    document.title = `${currentGameLabel}开奖与智能查奖 · 6luck`;
+  }, [currentGameLabel]);
   const currentIssue = isExt
     ? selectedExtDraw?.issue
     : isDigit
@@ -457,10 +552,7 @@ export default function App() {
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => {
-                  setLotteryType(tab.id);
-                  setCheckError('');
-                }}
+                onClick={() => switchLottery(tab.id)}
                 className={`px-3 py-1.5 rounded-lg text-[13px] font-semibold whitespace-nowrap motion-snappy cursor-pointer ${
                   lotteryType === tab.id
                     ? tab.activeClass
@@ -555,37 +647,35 @@ export default function App() {
                   <Grid2x2 className="w-4 h-4" />
                   手动选号与粘贴
                 </button>
-                {!isExt && (
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('ocr')}
-                    className={`px-5 py-3.5 text-[15px] font-semibold inline-flex items-center gap-2 border-b-2 -mb-px motion-snappy cursor-pointer ${
-                      activeTab === 'ocr'
-                        ? accentTabActive
-                        : 'border-transparent text-[#4B5563] hover:text-[#111827]'
-                    }`}
-                  >
-                    <Camera className="w-4 h-4" />
-                    拍照识别票面
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('ocr')}
+                  className={`px-5 py-3.5 text-[15px] font-semibold inline-flex items-center gap-2 border-b-2 -mb-px motion-snappy cursor-pointer ${
+                    activeTab === 'ocr'
+                      ? accentTabActive
+                      : 'border-transparent text-[#4B5563] hover:text-[#111827]'
+                  }`}
+                >
+                  <Camera className="w-4 h-4" />
+                  拍照识别票面
+                </button>
               </div>
 
               <div className="p-5 sm:p-6">
-                {isExt ? (
-                  <ExtTicketBuilder
-                    lotteryType={lotteryType}
-                    onAddEntries={(newList) => {
-                      setExtEntriesMap((prev) => ({
-                        ...prev,
-                        [lotteryType]: [...prev[lotteryType], ...newList],
-                      }));
-                      setExtSummaryMap((prev) => ({ ...prev, [lotteryType]: null }));
-                      setCheckError('');
-                    }}
-                  />
-                ) : activeTab === 'manual' ? (
-                  isDigit ? (
+                {activeTab === 'manual' ? (
+                  isExt ? (
+                    <ExtTicketBuilder
+                      lotteryType={lotteryType}
+                      onAddEntries={(newList) => {
+                        setExtEntriesMap((prev) => ({
+                          ...prev,
+                          [lotteryType]: [...prev[lotteryType], ...newList],
+                        }));
+                        setExtSummaryMap((prev) => ({ ...prev, [lotteryType]: null }));
+                        setCheckError('');
+                      }}
+                    />
+                  ) : isDigit ? (
                     <DigitTicketBuilder
                       lotteryType={lotteryType}
                       onAddEntries={(newList) => {
@@ -622,6 +712,7 @@ export default function App() {
                     onRecognizedSsq={handleSsqOcr}
                     onRecognizedDlt={handleDltOcr}
                     onRecognizedDigit={handleDigitOcr}
+                    onRecognizedExt={handleExtOcr}
                   />
                 )}
               </div>
@@ -672,6 +763,32 @@ export default function App() {
                 </button>
               )}
             </div>
+
+            <div className="px-5 py-2.5 border-b border-[#E2E6ED] bg-white flex flex-wrap items-center justify-between gap-2 text-[13px]">
+              <button
+                type="button"
+                disabled={savedWatchlistCount === 0}
+                onClick={handleLoadWatchlist}
+                className="inline-flex items-center gap-1.5 font-medium text-[#111827] hover:text-[#C81E1E] disabled:opacity-40 motion-snappy cursor-pointer"
+              >
+                <BookmarkCheck className="w-4 h-4" />
+                载入守号{savedWatchlistCount > 0 ? `（${savedWatchlistCount} 组）` : '（空）'}
+              </button>
+              <button
+                type="button"
+                disabled={currentCount === 0}
+                onClick={handleSaveWatchlist}
+                className="inline-flex items-center gap-1 font-medium text-[#4B5563] hover:text-[#111827] disabled:opacity-40 motion-snappy cursor-pointer"
+              >
+                <Bookmark className="w-3.5 h-3.5" />
+                存为守号
+              </button>
+            </div>
+            {watchlistNotice && (
+              <div className="px-5 py-2 text-[13px] text-emerald-800 bg-emerald-50 border-b border-emerald-100">
+                {watchlistNotice}
+              </div>
+            )}
 
             <div className="max-h-[420px] overflow-y-auto divide-y divide-[#E2E6ED]">
               {currentCount === 0 ? (

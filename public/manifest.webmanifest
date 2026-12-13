@@ -1,0 +1,17 @@
+{
+  "name": "6luck · 中国数字彩智能查奖",
+  "short_name": "6luck查奖",
+  "description": "双色球、超级大乐透、福彩3D、排列3/5、快乐8、七乐彩、七星彩开奖查询与拍照算奖",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F6F7F9",
+  "theme_color": "#C81E1E",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
