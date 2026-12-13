@@ -1,6 +1,12 @@
 import type {
   CheckSummary,
+  DltCheckSummary,
+  DltDrawRecord,
+  DltOcrResult,
+  DltSyncSourcePriority,
+  DltTicketEntry,
   DrawRecord,
+  LotteryType,
   OcrPriority,
   OcrResult,
   PublicSettings,
@@ -21,18 +27,40 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export async function fetchDraws(limit = 50, offset = 0): Promise<{ draws: DrawRecord[]; total: number }> {
-  return requestJson(`/api/draws?limit=${limit}&offset=${offset}`);
+  return requestJson(`/api/draws?type=ssq&limit=${limit}&offset=${offset}`);
 }
 
 export async function fetchLatestDraw(): Promise<{ draw: DrawRecord | null }> {
-  return requestJson('/api/draws/latest');
+  return requestJson('/api/draws/latest?type=ssq');
+}
+
+export async function fetchDltDraws(
+  limit = 50,
+  offset = 0,
+): Promise<{ draws: DltDrawRecord[]; total: number }> {
+  return requestJson(`/api/draws?type=dlt&limit=${limit}&offset=${offset}`);
+}
+
+export async function fetchLatestDltDraw(): Promise<{ draw: DltDrawRecord | null }> {
+  return requestJson('/api/draws/latest?type=dlt');
 }
 
 export async function checkTickets(issue: string | undefined, entries: TicketEntry[]): Promise<CheckSummary> {
   return requestJson('/api/check', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ issue, entries }),
+    body: JSON.stringify({ lotteryType: 'ssq', issue, entries }),
+  });
+}
+
+export async function checkDltTickets(
+  issue: string | undefined,
+  entries: DltTicketEntry[],
+): Promise<DltCheckSummary> {
+  return requestJson('/api/check', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ lotteryType: 'dlt', issue, entries }),
   });
 }
 
@@ -71,6 +99,13 @@ export async function saveSettings(payload: {
   syncDays?: number[];
   syncTimes?: string[];
   syncFetchCount?: number;
+  dltSyncEnabled?: boolean;
+  dltSyncSourcePriority?: DltSyncSourcePriority;
+  dltSyncSportteryUrl?: string;
+  dltSyncBackup500Url?: string;
+  dltSyncCustomUrl?: string;
+  dltSyncDays?: number[];
+  dltSyncTimes?: string[];
 }): Promise<{ settings: PublicSettings }> {
   return requestJson('/api/settings', {
     method: 'PUT',
@@ -87,7 +122,10 @@ export async function testExternalApi(): Promise<{ ok: boolean; message: string 
   return (await res.json()) as { ok: boolean; message: string };
 }
 
-export async function syncDraws(count = 30): Promise<{
+export async function syncDraws(
+  count = 30,
+  lotteryType: LotteryType = 'ssq',
+): Promise<{
   source: string;
   syncedCount: number;
   latestIssue: string;
@@ -96,7 +134,7 @@ export async function syncDraws(count = 30): Promise<{
   return requestJson('/api/sync', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ count }),
+    body: JSON.stringify({ count, lotteryType }),
   });
 }
 
@@ -151,6 +189,18 @@ export async function ocrTicketImage(file: File): Promise<OcrResult> {
   const compressed = await compressImageFile(file);
   const formData = new FormData();
   formData.append('image', compressed);
+  formData.append('lotteryType', 'ssq');
+  return requestJson('/api/ocr', {
+    method: 'POST',
+    body: formData,
+  });
+}
+
+export async function ocrDltTicketImage(file: File): Promise<DltOcrResult> {
+  const compressed = await compressImageFile(file);
+  const formData = new FormData();
+  formData.append('image', compressed);
+  formData.append('lotteryType', 'dlt');
   return requestJson('/api/ocr', {
     method: 'POST',
     body: formData,

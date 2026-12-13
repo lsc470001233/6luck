@@ -1,5 +1,6 @@
+import { validateDltTicket } from '../../shared/dlt';
 import { validateTicket } from '../../shared/ssq';
-import type { OcrResult, TicketEntry } from '../../shared/types';
+import type { DltOcrResult, DltTicketEntry, OcrResult, TicketEntry } from '../../shared/types';
 import type { InternalSettings } from '../db/settings';
 
 const OCR_SYSTEM_PROMPT = `你是一个专业的中国福利彩票“双色球”票面识别助手。
@@ -158,17 +159,19 @@ async function runWorkersAiOcr(
   model: string,
   imageBytes: Uint8Array,
   mimeType: string,
+  systemPrompt = OCR_SYSTEM_PROMPT,
+  userPrompt = '请识别这张中国福利彩票双色球票面的期号、玩法、倍数和全部红蓝球号码，并严格返回 JSON。',
 ): Promise<string> {
   const dataUri = `data:${mimeType};base64,${uint8ArrayToBase64(imageBytes)}`;
   const response = (await (ai as unknown as {
     run: (model: string, input: Record<string, unknown>) => Promise<unknown>;
   }).run(model, {
     messages: [
-      { role: 'system', content: OCR_SYSTEM_PROMPT },
+      { role: 'system', content: systemPrompt },
       {
         role: 'user',
         content: [
-          { type: 'text', text: '请识别这张中国福利彩票双色球票面的期号、玩法、倍数和全部红蓝球号码，并严格返回 JSON。' },
+          { type: 'text', text: userPrompt },
           { type: 'image_url', image_url: { url: dataUri } },
         ],
       },
@@ -192,6 +195,8 @@ async function runExternalVisionOcr(
   settings: InternalSettings,
   imageBytes: Uint8Array,
   mimeType: string,
+  systemPrompt = OCR_SYSTEM_PROMPT,
+  userPrompt = '请识别这张中国福利彩票双色球票面的期号、玩法、倍数和全部红蓝球号码，并严格返回 JSON。',
 ): Promise<string> {
   const baseUrl = settings.externalApiBaseUrl.replace(/\/+$/, '');
   const endpoint = baseUrl.endsWith('/chat/completions')
@@ -210,13 +215,13 @@ async function runExternalVisionOcr(
       temperature: 0.1,
       max_tokens: 1024,
       messages: [
-        { role: 'system', content: OCR_SYSTEM_PROMPT },
+        { role: 'system', content: systemPrompt },
         {
           role: 'user',
           content: [
             {
               type: 'text',
-              text: '请识别这张中国福利彩票双色球票面的期号、玩法、倍数和全部红蓝球号码，并严格返回 JSON。',
+              text: userPrompt,
             },
             {
               type: 'image_url',
@@ -335,6 +340,159 @@ export async function recognizeTicketImage(
       // 若还有备选引擎且当前引擎完全没有识别出有效号码，则尝试回退
       if (parsed.entries.length === 0 && i < plan.length - 1) {
         errors.push(`${engine} 未识别出有效号码，已自动回退`);
+        continue;
+      }
+
+      return {
+        ...parsed,
+        warnings: [...errors, ...parsed.warnings],
+        engineUsed: engine,
+        fallbackUsed: i > 0,
+      };
+    } catch (err) {
+      errors.push(`${engine} 识别失败: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  throw new Error(errors.join('；'));
+}
+
+const DLT_OCR_SYSTEM_PROMPT = `你是一个专业的中国体育彩票“超级大乐透”票面识别助手。
+请仔细识别图片中的超级大乐透彩票信息，并严格仅输出一个 JSON 对象，不要包含任何额外的解释或问候语。
+
+JSON 结构必须符合以下格式：
+{
+  "issue": "期号字符串，如 2026142 或 26142；无法识别时为 null",
+  "entries": [
+    // 单式（5个前区 01-35 + 2个后区 01-12）
+    { "type": "single", "fronts": [1, 8, 15, 23, 31], "backs": [3, 9], "multiple": 1, "additional": false },
+    // 复式（前区>5或后区>2）
+    { "type": "multiple", "fronts": [1, 8, 15, 23, 31, 35], "backs": [3, 9, 12], "multiple": 1, "additional": true },
+    // 胆拖
+    { "type": "dantuo", "frontDan": [1, 8], "frontTuo": [15, 23, 31, 35], "backDan": [3], "backTuo": [9, 12], "multiple": 1, "additional": false }
+  ],
+  "notes": "如有模糊、反光或不确定的数字，在此简要说明，否则为空字符串"
+}
+
+识别注意事项：
+1. 前区号码范围 1-35，后区号码范围 1-12，全部输出为整数。
+2. 请特别留意票面是否标注“追加投注”（每注 3 元）；若是则 additional 为 true，否则为 false。
+3. 多注单式请逐注放入 entries 数组。切勿编造票面上不存在的号码。`;
+
+export function parseDltOcrResponse(rawText: string): {
+  issue: string | null;
+  entries: DltTicketEntry[];
+  notes: string;
+  warnings: string[];
+} {
+  const warnings: string[] = [];
+  let parsed: RawOcrPayload;
+  try {
+    parsed = JSON.parse(extractJsonString(rawText)) as RawOcrPayload;
+  } catch {
+    throw new Error('视觉模型返回结果无法解析为 JSON');
+  }
+
+  const issue = normalizeIssue(parsed.issue);
+  const notes = typeof parsed.notes === 'string' ? parsed.notes.trim() : '';
+  const entries: DltTicketEntry[] = [];
+
+  if (!Array.isArray(parsed.entries)) {
+    warnings.push('未在识别结果中找到大乐透号码列表');
+    return { issue, entries, notes, warnings };
+  }
+
+  parsed.entries.forEach((rawItem, idx) => {
+    if (!rawItem || typeof rawItem !== 'object') return;
+    const item = rawItem as Record<string, unknown>;
+    const rawMultiple = Number(item.multiple ?? 1);
+    const multiple = Number.isInteger(rawMultiple) && rawMultiple >= 1 && rawMultiple <= 99 ? rawMultiple : 1;
+    const additional = Boolean(item.additional);
+    const typeStr = String(item.type ?? 'single').toLowerCase();
+
+    let entry: DltTicketEntry | null = null;
+    if (typeStr === 'dantuo' || (Array.isArray(item.frontDan) && item.frontDan.length > 0)) {
+      entry = {
+        type: 'dantuo',
+        frontDan: toIntArray(item.frontDan),
+        frontTuo: toIntArray(item.frontTuo),
+        backDan: toIntArray(item.backDan),
+        backTuo: toIntArray(item.backTuo),
+        multiple,
+        additional,
+      };
+    } else {
+      const fronts = toIntArray(item.fronts);
+      const backs = toIntArray(item.backs);
+      if (typeStr === 'multiple' || fronts.length > 5 || backs.length > 2) {
+        entry = { type: 'multiple', fronts, backs, multiple, additional };
+      } else {
+        entry = { type: 'single', fronts, backs, multiple, additional };
+      }
+    }
+
+    const err = validateDltTicket(entry);
+    if (err) {
+      warnings.push(`第 ${idx + 1} 注识别异常（${err}），已跳过，请人工核对`);
+      return;
+    }
+    entries.push(entry);
+  });
+
+  return { issue, entries, notes, warnings };
+}
+
+export async function recognizeDltTicketImage(
+  ai: Ai,
+  settings: InternalSettings,
+  imageBytes: Uint8Array,
+  mimeType: string,
+): Promise<DltOcrResult> {
+  const hasExternal = Boolean(
+    settings.externalApiBaseUrl && settings.externalApiKey && settings.externalApiModel,
+  );
+
+  type Engine = 'workers_ai' | 'external';
+  let plan: Engine[] = [];
+
+  if (!hasExternal) {
+    if (settings.ocrPriority === 'external_only') {
+      throw new Error('当前设置为“仅使用外部 API”，但尚未完整配置外部 API 参数');
+    }
+    plan = ['workers_ai'];
+  } else {
+    switch (settings.ocrPriority) {
+      case 'external_first':
+        plan = ['external', 'workers_ai'];
+        break;
+      case 'workers_ai_only':
+        plan = ['workers_ai'];
+        break;
+      case 'external_only':
+        plan = ['external'];
+        break;
+      case 'workers_ai_first':
+      default:
+        plan = ['workers_ai', 'external'];
+        break;
+    }
+  }
+
+  const userPrompt =
+    '请识别这张中国体育彩票超级大乐透票面的期号、玩法、倍数、是否追加以及全部前区和后区号码，并严格返回 JSON。';
+  const errors: string[] = [];
+
+  for (let i = 0; i < plan.length; i++) {
+    const engine = plan[i];
+    try {
+      const rawText =
+        engine === 'workers_ai'
+          ? await runWorkersAiOcr(ai, settings.workersAiModel, imageBytes, mimeType, DLT_OCR_SYSTEM_PROMPT, userPrompt)
+          : await runExternalVisionOcr(settings, imageBytes, mimeType, DLT_OCR_SYSTEM_PROMPT, userPrompt);
+
+      const parsed = parseDltOcrResponse(rawText);
+      if (parsed.entries.length === 0 && i < plan.length - 1) {
+        errors.push(`${engine} 未识别出有效大乐透号码，已自动回退`);
         continue;
       }
 

@@ -1,11 +1,14 @@
 import { Hono, type Context } from 'hono';
+import { calculateDltTicketSetPrize, validateDltTicket } from '../shared/dlt';
 import { calculateTicketSetPrize, validateTicket } from '../shared/ssq';
-import type { DrawRecord, TicketEntry } from '../shared/types';
+import type { DltTicketEntry, DrawRecord, LotteryType, TicketEntry } from '../shared/types';
+import { getDltDrawByIssue, getLatestDltDraw, listDltDraws } from './db/dlt-draws';
 import { getDrawByIssue, getLatestDraw, listDraws, upsertDraws } from './db/draws';
 import {
   getInternalSettings,
   getPublicSettings,
   recordAutoSyncResult,
+  recordDltAutoSyncResult,
   updateSettings,
   type UpdateSettingsInput,
 } from './db/settings';
@@ -17,14 +20,19 @@ import {
   timingSafeEqual,
   verifySessionToken,
 } from './services/auth';
+import { syncDltDrawsToDb } from './services/dlt-fetcher';
 import { syncDrawsToDb } from './services/fetcher';
-import { recognizeTicketImage, testExternalVisionApi } from './services/ocr';
+import { recognizeDltTicketImage, recognizeTicketImage, testExternalVisionApi } from './services/ocr';
 import { findMatchingSyncSlot } from './services/schedule';
 
 const app = new Hono<{ Bindings: Env }>();
 
 function getAdminSecret(env: Env): string {
   return (env.ADMIN_PASSWORD ?? '').trim();
+}
+
+function parseLotteryType(raw: string | undefined): LotteryType {
+  return raw === 'dlt' ? 'dlt' : 'ssq';
 }
 
 async function isAuthenticated(c: Context<{ Bindings: Env }>): Promise<boolean> {
@@ -55,26 +63,65 @@ app.get('/api/health', (c) => {
   return c.json({
     ok: true,
     adminConfigured: Boolean(getAdminSecret(c.env)),
+    supportedLotteries: ['ssq', 'dlt'],
     timestamp: new Date().toISOString(),
   });
 });
 
-// ==================== 公开：开奖查询 ====================
+// ==================== 公开：开奖查询（支持 ?type=ssq|dlt） ====================
 app.get('/api/draws', async (c) => {
+  const lotteryType = parseLotteryType(c.req.query('type'));
   const issue = c.req.query('issue')?.trim();
+
+  if (lotteryType === 'dlt') {
+    if (issue) {
+      const draw = await getDltDrawByIssue(c.env.DB, issue);
+      if (!draw) return c.json({ error: `未找到大乐透第 ${issue} 期开奖记录` }, 404);
+      return c.json({ draws: [draw], total: 1 });
+    }
+    const limit = Number(c.req.query('limit') ?? 30);
+    const offset = Number(c.req.query('offset') ?? 0);
+    const result = await listDltDraws(
+      c.env.DB,
+      Number.isFinite(limit) ? limit : 30,
+      Number.isFinite(offset) ? offset : 0,
+    );
+    return c.json(result);
+  }
+
   if (issue) {
     const draw = await getDrawByIssue(c.env.DB, issue);
-    if (!draw) return c.json({ error: `未找到第 ${issue} 期开奖记录` }, 404);
+    if (!draw) return c.json({ error: `未找到双色球第 ${issue} 期开奖记录` }, 404);
     return c.json({ draws: [draw], total: 1 });
   }
 
   const limit = Number(c.req.query('limit') ?? 30);
   const offset = Number(c.req.query('offset') ?? 0);
-  const result = await listDraws(c.env.DB, Number.isFinite(limit) ? limit : 30, Number.isFinite(offset) ? offset : 0);
+  const result = await listDraws(
+    c.env.DB,
+    Number.isFinite(limit) ? limit : 30,
+    Number.isFinite(offset) ? offset : 0,
+  );
   return c.json(result);
 });
 
 app.get('/api/draws/latest', async (c) => {
+  const lotteryType = parseLotteryType(c.req.query('type'));
+
+  if (lotteryType === 'dlt') {
+    let latest = await getLatestDltDraw(c.env.DB);
+    if (!latest) {
+      try {
+        const settings = await getInternalSettings(c.env.DB, getAdminSecret(c.env));
+        await syncDltDrawsToDb(c.env.DB, 30, settings);
+        latest = await getLatestDltDraw(c.env.DB);
+      } catch {
+        // 拉取失败时返回 null
+      }
+    }
+    return c.json({ draw: latest });
+  }
+
   let latest = await getLatestDraw(c.env.DB);
   if (!latest) {
     try {
@@ -82,7 +129,7 @@ app.get('/api/draws/latest', async (c) => {
       await syncDrawsToDb(c.env.DB, 30, settings);
       latest = await getLatestDraw(c.env.DB);
     } catch {
-      // 拉取失败时返回 null，由前端引导手动同步
+      // 拉取失败时返回 null
     }
   }
   return c.json({ draw: latest });
@@ -91,8 +138,9 @@ app.get('/api/draws/latest', async (c) => {
 // ==================== 公开：中奖判定与金额计算 ====================
 app.post('/api/check', async (c) => {
   const body = (await c.req.json().catch(() => null)) as {
+    lotteryType?: LotteryType;
     issue?: string;
-    entries?: TicketEntry[];
+    entries?: unknown[];
   } | null;
 
   if (!body || !Array.isArray(body.entries) || body.entries.length === 0) {
@@ -102,8 +150,36 @@ app.post('/api/check', async (c) => {
     return c.json({ error: '单次最多核对 50 组号码' }, 400);
   }
 
-  for (let i = 0; i < body.entries.length; i++) {
-    const err = validateTicket(body.entries[i]);
+  const lotteryType = parseLotteryType(body.lotteryType);
+
+  if (lotteryType === 'dlt') {
+    const dltEntries = body.entries as DltTicketEntry[];
+    for (let i = 0; i < dltEntries.length; i++) {
+      const err = validateDltTicket(dltEntries[i]);
+      if (err) return c.json({ error: `第 ${i + 1} 组号码有误：${err}` }, 400);
+    }
+
+    const draw = body.issue
+      ? await getDltDrawByIssue(c.env.DB, body.issue)
+      : await getLatestDltDraw(c.env.DB);
+
+    if (!draw) {
+      return c.json(
+        {
+          error: body.issue
+            ? `未找到大乐透第 ${body.issue} 期开奖数据，请先同步历史开奖`
+            : '暂无大乐透开奖数据，请先在管理设置中同步开奖信息',
+        },
+        404,
+      );
+    }
+
+    return c.json(calculateDltTicketSetPrize(dltEntries, draw));
+  }
+
+  const ssqEntries = body.entries as TicketEntry[];
+  for (let i = 0; i < ssqEntries.length; i++) {
+    const err = validateTicket(ssqEntries[i]);
     if (err) {
       return c.json({ error: `第 ${i + 1} 组号码有误：${err}` }, 400);
     }
@@ -117,15 +193,14 @@ app.post('/api/check', async (c) => {
     return c.json(
       {
         error: body.issue
-          ? `未找到第 ${body.issue} 期开奖数据，请先同步历史开奖`
-          : '暂无开奖数据，请先在管理设置中同步开奖信息',
+          ? `未找到双色球第 ${body.issue} 期开奖数据，请先同步历史开奖`
+          : '暂无双色球开奖数据，请先在管理设置中同步开奖信息',
       },
       404,
     );
   }
 
-  const summary = calculateTicketSetPrize(body.entries, draw);
-  return c.json(summary);
+  return c.json(calculateTicketSetPrize(ssqEntries, draw));
 });
 
 // ==================== 鉴权接口 ====================
@@ -193,6 +268,7 @@ app.post('/api/settings/test-external', requireAdmin, async (c) => {
 app.post('/api/ocr', requireAdmin, async (c) => {
   const formData = await c.req.formData().catch(() => null);
   const file = formData?.get('image');
+  const lotteryType = parseLotteryType(String(formData?.get('lotteryType') ?? 'ssq'));
 
   if (!file || !(file instanceof File)) {
     return c.json({ error: '请上传名为 image 的图片文件' }, 400);
@@ -209,7 +285,10 @@ app.post('/api/ocr', requireAdmin, async (c) => {
   const settings = await getInternalSettings(c.env.DB, getAdminSecret(c.env));
 
   try {
-    const result = await recognizeTicketImage(c.env.AI, settings, imageBytes, mimeType);
+    const result =
+      lotteryType === 'dlt'
+        ? await recognizeDltTicketImage(c.env.AI, settings, imageBytes, mimeType)
+        : await recognizeTicketImage(c.env.AI, settings, imageBytes, mimeType);
     return c.json(result);
   } catch (err) {
     return c.json(
@@ -221,11 +300,19 @@ app.post('/api/ocr', requireAdmin, async (c) => {
 
 // ==================== 受保护：开奖数据同步与手动补录 ====================
 app.post('/api/sync', requireAdmin, async (c) => {
-  const body = (await c.req.json().catch(() => ({}))) as { count?: number };
+  const body = (await c.req.json().catch(() => ({}))) as {
+    count?: number;
+    lotteryType?: LotteryType;
+  };
+  const lotteryType = parseLotteryType(body.lotteryType);
   const settings = await getInternalSettings(c.env.DB, getAdminSecret(c.env));
   const count = Number.isFinite(body.count) ? Number(body.count) : settings.syncFetchCount;
+
   try {
-    const result = await syncDrawsToDb(c.env.DB, count, settings);
+    const result =
+      lotteryType === 'dlt'
+        ? await syncDltDrawsToDb(c.env.DB, count, settings)
+        : await syncDrawsToDb(c.env.DB, count, settings);
     return c.json(result);
   } catch (err) {
     return c.json(
@@ -282,26 +369,51 @@ export default {
       (async () => {
         const settings = await getInternalSettings(env.DB, getAdminSecret(env));
         const now = new Date(controller.scheduledTime || Date.now());
-        const slotKey = findMatchingSyncSlot(
+
+        // 1) 双色球自动拉取
+        const ssqSlot = findMatchingSyncSlot(
           now,
           settings.syncEnabled,
           settings.syncDays,
           settings.syncTimes,
           settings.lastAutoSyncSlot,
         );
-        if (!slotKey) return;
+        if (ssqSlot) {
+          try {
+            const res = await syncDrawsToDb(env.DB, settings.syncFetchCount, settings);
+            await recordAutoSyncResult(
+              env.DB,
+              ssqSlot,
+              `成功 (${res.source}) · 更新 ${res.syncedCount} 期 · 最新 ${res.latestIssue}`,
+            );
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            await recordAutoSyncResult(env.DB, ssqSlot, `失败: ${msg.slice(0, 160)}`);
+            console.error('[6luck cron ssq] failed:', err);
+          }
+        }
 
-        try {
-          const res = await syncDrawsToDb(env.DB, settings.syncFetchCount, settings);
-          await recordAutoSyncResult(
-            env.DB,
-            slotKey,
-            `成功 (${res.source}) · 更新 ${res.syncedCount} 期 · 最新 ${res.latestIssue}`,
-          );
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          await recordAutoSyncResult(env.DB, slotKey, `失败: ${msg.slice(0, 160)}`);
-          console.error('[6luck cron] syncDrawsToDb failed:', err);
+        // 2) 超级大乐透自动拉取
+        const dltSlot = findMatchingSyncSlot(
+          now,
+          settings.dltSyncEnabled,
+          settings.dltSyncDays,
+          settings.dltSyncTimes,
+          settings.dltLastAutoSyncSlot,
+        );
+        if (dltSlot) {
+          try {
+            const res = await syncDltDrawsToDb(env.DB, settings.syncFetchCount, settings);
+            await recordDltAutoSyncResult(
+              env.DB,
+              dltSlot,
+              `成功 (${res.source}) · 更新 ${res.syncedCount} 期 · 最新 ${res.latestIssue}`,
+            );
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            await recordDltAutoSyncResult(env.DB, dltSlot, `失败: ${msg.slice(0, 160)}`);
+            console.error('[6luck cron dlt] failed:', err);
+          }
         }
       })(),
     );

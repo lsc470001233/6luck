@@ -14,7 +14,13 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import type { OcrPriority, PublicSettings, SyncSourcePriority } from '../../shared/types';
+import type {
+  DltSyncSourcePriority,
+  LotteryType,
+  OcrPriority,
+  PublicSettings,
+  SyncSourcePriority,
+} from '../../shared/types';
 import {
   getSettings,
   loginAdmin,
@@ -31,6 +37,7 @@ interface SettingsModalProps {
   authenticated: boolean;
   onAuthChange: (authed: boolean) => void;
   onSynced: () => void;
+  initialLottery?: LotteryType;
 }
 
 const OCR_PRIORITY_OPTIONS: Array<{ value: OcrPriority; label: string; desc: string }> = [
@@ -56,11 +63,20 @@ const OCR_PRIORITY_OPTIONS: Array<{ value: OcrPriority; label: string; desc: str
   },
 ];
 
-const SYNC_SOURCE_OPTIONS: Array<{ value: SyncSourcePriority; label: string }> = [
-  { value: 'cwl_first', label: '优先福彩官网 → 失败回退 500 彩票网（推荐）' },
-  { value: '500_first', label: '优先 500 彩票网 → 失败回退福彩官网' },
+const SSQ_SOURCE_OPTIONS: Array<{ value: SyncSourcePriority; label: string }> = [
+  { value: '500_first', label: '优先 500 彩票网 → 失败回退福彩官网（Cloudflare 推荐）' },
+  { value: 'cwl_first', label: '优先福彩官网 → 失败回退 500 彩票网' },
   { value: 'custom_first', label: '优先自定义 JSON 接口 → 失败回退官网/500' },
+  { value: '500_only', label: '仅使用 500 彩票网接口' },
   { value: 'cwl_only', label: '仅使用福彩官网接口' },
+  { value: 'custom_only', label: '仅使用自定义 JSON 接口' },
+];
+
+const DLT_SOURCE_OPTIONS: Array<{ value: DltSyncSourcePriority; label: string }> = [
+  { value: 'sporttery_first', label: '优先体彩官网 → 失败回退 500 彩票网（推荐）' },
+  { value: '500_first', label: '优先 500 彩票网 → 失败回退体彩官网' },
+  { value: 'custom_first', label: '优先自定义 JSON 接口 → 失败回退官网/500' },
+  { value: 'sporttery_only', label: '仅使用体彩官网接口' },
   { value: '500_only', label: '仅使用 500 彩票网接口' },
   { value: 'custom_only', label: '仅使用自定义 JSON 接口' },
 ];
@@ -82,8 +98,11 @@ export function SettingsModal({
   authenticated,
   onAuthChange,
   onSynced,
+  initialLottery = 'ssq',
 }: SettingsModalProps) {
   const [activeTab, setActiveTab] = useState<'sync' | 'ocr'>('sync');
+  const [syncLotteryTab, setSyncLotteryTab] = useState<LotteryType>(initialLottery);
+
   const [password, setPassword] = useState('');
   const [loginLoading, setLoginLoading] = useState(false);
   const [settings, setSettings] = useState<PublicSettings | null>(null);
@@ -97,7 +116,7 @@ export function SettingsModal({
   const [clearKey, setClearKey] = useState(false);
   const [externalApiModel, setExternalApiModel] = useState('');
 
-  // 开奖拉取设置
+  // 双色球拉取设置
   const [syncEnabled, setSyncEnabled] = useState(true);
   const [syncSourcePriority, setSyncSourcePriority] = useState<SyncSourcePriority>('cwl_first');
   const [syncCwlUrl, setSyncCwlUrl] = useState('');
@@ -105,13 +124,28 @@ export function SettingsModal({
   const [syncCustomUrl, setSyncCustomUrl] = useState('');
   const [syncDays, setSyncDays] = useState<number[]>([0, 2, 4]);
   const [syncTimes, setSyncTimes] = useState<string[]>(['21:30', '22:00', '22:30']);
-  const [newTimeInput, setNewTimeInput] = useState('21:45');
   const [syncFetchCount, setSyncFetchCount] = useState(10);
+
+  // 大乐透拉取设置
+  const [dltSyncEnabled, setDltSyncEnabled] = useState(true);
+  const [dltSyncSourcePriority, setDltSyncSourcePriority] =
+    useState<DltSyncSourcePriority>('sporttery_first');
+  const [dltSyncSportteryUrl, setDltSyncSportteryUrl] = useState('');
+  const [dltSyncBackup500Url, setDltSyncBackup500Url] = useState('');
+  const [dltSyncCustomUrl, setDltSyncCustomUrl] = useState('');
+  const [dltSyncDays, setDltSyncDays] = useState<number[]>([1, 3, 6]);
+  const [dltSyncTimes, setDltSyncTimes] = useState<string[]>(['21:45', '22:15', '22:45']);
+
+  const [newTimeInput, setNewTimeInput] = useState('21:45');
 
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  useEffect(() => {
+    if (open) setSyncLotteryTab(initialLottery);
+  }, [open, initialLottery]);
 
   useEffect(() => {
     if (!open || !authenticated) return;
@@ -135,6 +169,14 @@ export function SettingsModal({
         setSyncDays(s.syncDays);
         setSyncTimes(s.syncTimes);
         setSyncFetchCount(s.syncFetchCount);
+
+        setDltSyncEnabled(s.dltSyncEnabled);
+        setDltSyncSourcePriority(s.dltSyncSourcePriority);
+        setDltSyncSportteryUrl(s.dltSyncSportteryUrl);
+        setDltSyncBackup500Url(s.dltSyncBackup500Url);
+        setDltSyncCustomUrl(s.dltSyncCustomUrl);
+        setDltSyncDays(s.dltSyncDays);
+        setDltSyncTimes(s.dltSyncTimes);
       })
       .catch((err) => {
         setFeedback({ type: 'err', text: err instanceof Error ? err.message : '加载设置失败' });
@@ -167,7 +209,8 @@ export function SettingsModal({
   };
 
   const toggleDay = (day: number) => {
-    setSyncDays((prev) =>
+    const setter = syncLotteryTab === 'dlt' ? setDltSyncDays : setSyncDays;
+    setter((prev) =>
       prev.includes(day) ? prev.filter((d) => d !== day) : [...prev, day].sort((a, b) => a - b),
     );
   };
@@ -178,14 +221,14 @@ export function SettingsModal({
       setFeedback({ type: 'err', text: '请输入合法的 24 小时制时间，例如 21:30' });
       return;
     }
-    if (!syncTimes.includes(val)) {
-      setSyncTimes((prev) => [...prev, val].sort());
-    }
+    const setter = syncLotteryTab === 'dlt' ? setDltSyncTimes : setSyncTimes;
+    setter((prev) => (prev.includes(val) ? prev : [...prev, val].sort()));
     setFeedback(null);
   };
 
   const handleRemoveTime = (t: string) => {
-    setSyncTimes((prev) => prev.filter((x) => x !== t));
+    const setter = syncLotteryTab === 'dlt' ? setDltSyncTimes : setSyncTimes;
+    setter((prev) => prev.filter((x) => x !== t));
   };
 
   const handleSave = async () => {
@@ -207,6 +250,13 @@ export function SettingsModal({
         syncDays,
         syncTimes,
         syncFetchCount,
+        dltSyncEnabled,
+        dltSyncSourcePriority,
+        dltSyncSportteryUrl,
+        dltSyncBackup500Url,
+        dltSyncCustomUrl,
+        dltSyncDays,
+        dltSyncTimes,
       });
       setSettings(updated);
       setExternalApiKey('');
@@ -232,14 +282,15 @@ export function SettingsModal({
     }
   };
 
-  const handleSync = async (count: number) => {
+  const handleSync = async (count: number, target: LotteryType) => {
     setFeedback(null);
     setSyncing(true);
     try {
-      const res = await syncDraws(count);
+      const res = await syncDraws(count, target);
+      const label = target === 'dlt' ? '超级大乐透' : '双色球';
       setFeedback({
         type: 'ok',
-        text: `同步成功（数据源：${res.source}），共更新 ${res.syncedCount} 期，最新期号 ${res.latestIssue}`,
+        text: `${label}同步成功（数据源：${res.source}），共更新 ${res.syncedCount} 期，最新期号 ${res.latestIssue}`,
       });
       onSynced();
     } catch (err) {
@@ -248,6 +299,13 @@ export function SettingsModal({
       setSyncing(false);
     }
   };
+
+  const curDays = syncLotteryTab === 'dlt' ? dltSyncDays : syncDays;
+  const curTimes = syncLotteryTab === 'dlt' ? dltSyncTimes : syncTimes;
+  const curEnabled = syncLotteryTab === 'dlt' ? dltSyncEnabled : syncEnabled;
+  const curLastAt = syncLotteryTab === 'dlt' ? settings?.dltLastAutoSyncAt : settings?.lastAutoSyncAt;
+  const curLastStatus =
+    syncLotteryTab === 'dlt' ? settings?.dltLastAutoSyncStatus : settings?.lastAutoSyncStatus;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 overflow-y-auto">
@@ -300,7 +358,7 @@ export function SettingsModal({
             <div className="rounded-xl bg-amber-50 border border-amber-200 p-4 text-sm text-amber-800 space-y-2">
               <p className="font-semibold">尚未配置服务端管理密码</p>
               <p>
-                请在 Cloudflare Dashboard 的 Worker 设置中添加 Secret 环境变量{' '}
+                请在 Cloudflare Dashboard 的 Worker **设置 → 运行时「变量和机密」**中添加 Secret{' '}
                 <code className="px-1.5 py-0.5 bg-white rounded">ADMIN_PASSWORD</code>
                 （本地开发请写入 <code className="px-1.5 py-0.5 bg-white rounded">.dev.vars</code>）。
               </p>
@@ -309,7 +367,7 @@ export function SettingsModal({
             <form onSubmit={handleLogin} className="space-y-4">
               <p className="text-sm text-slate-600">
                 输入环境变量 <code className="px-1 bg-slate-100 rounded">ADMIN_PASSWORD</code>{' '}
-                验证身份后，即可解锁拍照识图、编辑开奖数据源与定时拉取计划以及配置外部视觉 API。
+                验证身份后，即可解锁拍照识图、编辑各彩种开奖数据源与定时拉取计划以及配置外部视觉 API。
               </p>
               <div className="space-y-1.5">
                 <label className="text-xs font-medium text-slate-600">管理密码</label>
@@ -341,22 +399,52 @@ export function SettingsModal({
             </div>
           ) : activeTab === 'sync' ? (
             <>
+              {/* 彩种配置子切换 */}
+              <div className="inline-flex rounded-xl bg-slate-100 p-1">
+                <button
+                  type="button"
+                  onClick={() => setSyncLotteryTab('ssq')}
+                  className={`px-4 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                    syncLotteryTab === 'ssq'
+                      ? 'bg-white text-red-600 shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  双色球（福彩）
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSyncLotteryTab('dlt')}
+                  className={`px-4 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                    syncLotteryTab === 'dlt'
+                      ? 'bg-white text-amber-700 shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  超级大乐透（体彩）
+                </button>
+              </div>
+
               {/* 手动触发同步 */}
               <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h4 className="text-sm font-semibold text-slate-800">立即手动同步</h4>
-                    <p className="text-xs text-slate-500">
-                      按已保存的数据源配置立即拉取开奖记录并写入 D1（修改配置后请先点底部“保存配置”）
-                    </p>
-                  </div>
+                <div>
+                  <h4 className="text-sm font-semibold text-slate-800">
+                    立即手动同步（{syncLotteryTab === 'dlt' ? '超级大乐透' : '双色球'}）
+                  </h4>
+                  <p className="text-xs text-slate-500">
+                    按已保存的数据源配置立即拉取开奖记录并写入 D1（修改配置后请先点底部“保存全部配置”）
+                  </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
                     disabled={syncing}
-                    onClick={() => handleSync(30)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600 text-white text-xs font-medium hover:bg-red-700 disabled:opacity-50 cursor-pointer"
+                    onClick={() => handleSync(30, syncLotteryTab)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-white text-xs font-medium disabled:opacity-50 cursor-pointer ${
+                      syncLotteryTab === 'dlt'
+                        ? 'bg-amber-600 hover:bg-amber-700'
+                        : 'bg-red-600 hover:bg-red-700'
+                    }`}
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
                     同步最近 30 期
@@ -364,77 +452,131 @@ export function SettingsModal({
                   <button
                     type="button"
                     disabled={syncing}
-                    onClick={() => handleSync(100)}
+                    onClick={() => handleSync(100, syncLotteryTab)}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-700 text-xs font-medium hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
                   >
                     初始化同步最近 100 期
                   </button>
                 </div>
-                {settings?.lastAutoSyncAt && (
+                {curLastAt && (
                   <p className="text-[11px] text-slate-500 pt-1">
-                    最近自动拉取：{new Date(settings.lastAutoSyncAt).toLocaleString('zh-CN')} ·{' '}
-                    <span className="font-medium text-slate-700">{settings.lastAutoSyncStatus}</span>
+                    最近自动拉取：{new Date(curLastAt).toLocaleString('zh-CN')} ·{' '}
+                    <span className="font-medium text-slate-700">{curLastStatus}</span>
                   </p>
                 )}
               </div>
 
               {/* 数据源配置 */}
               <div className="rounded-xl border border-slate-200 p-4 space-y-3">
-                <h4 className="text-sm font-semibold text-slate-800">开奖数据源配置</h4>
+                <h4 className="text-sm font-semibold text-slate-800">
+                  {syncLotteryTab === 'dlt' ? '超级大乐透数据源配置' : '双色球数据源配置'}
+                </h4>
 
-                <div className="space-y-1">
-                  <label className="text-xs text-slate-600">数据源优先级</label>
-                  <select
-                    value={syncSourcePriority}
-                    onChange={(e) => setSyncSourcePriority(e.target.value as SyncSourcePriority)}
-                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-red-500"
-                  >
-                    {SYNC_SOURCE_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-xs text-slate-600">
-                    福彩官网接口地址（留空使用默认官方地址，支持反代与 <code className="bg-slate-100 px-1 rounded">{'{count}'}</code> 占位符）
-                  </label>
-                  <input
-                    type="url"
-                    value={syncCwlUrl}
-                    onChange={(e) => setSyncCwlUrl(e.target.value)}
-                    placeholder="默认：https://www.cwl.gov.cn/cwl_admin/front/cwlkj/search/kjxx/findDrawNotice?..."
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-red-500"
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-xs text-slate-600">
-                    500 彩票网接口地址（留空使用默认地址，支持 <code className="bg-slate-100 px-1 rounded">{'{count}'}</code>）
-                  </label>
-                  <input
-                    type="url"
-                    value={syncBackup500Url}
-                    onChange={(e) => setSyncBackup500Url(e.target.value)}
-                    placeholder="默认：https://datachart.500.com/ssq/history/newinc/history.php?limit={count}&sort=0"
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-red-500"
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-xs text-slate-600">
-                    自定义 JSON 接口地址（可选，兼容福彩官网 JSON 或标准数组 JSON）
-                  </label>
-                  <input
-                    type="url"
-                    value={syncCustomUrl}
-                    onChange={(e) => setSyncCustomUrl(e.target.value)}
-                    placeholder="例如：https://your-proxy.example.com/ssq?count={count}"
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-red-500"
-                  />
-                </div>
+                {syncLotteryTab === 'ssq' ? (
+                  <>
+                    <div className="space-y-1">
+                      <label className="text-xs text-slate-600">数据源优先级</label>
+                      <select
+                        value={syncSourcePriority}
+                        onChange={(e) => setSyncSourcePriority(e.target.value as SyncSourcePriority)}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-red-500"
+                      >
+                        {SSQ_SOURCE_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-xs text-slate-600">
+                        福彩官网接口地址（留空使用默认，支持 <code className="bg-slate-100 px-1 rounded">{'{count}'}</code>）
+                      </label>
+                      <input
+                        type="url"
+                        value={syncCwlUrl}
+                        onChange={(e) => setSyncCwlUrl(e.target.value)}
+                        placeholder="默认：https://www.cwl.gov.cn/cwl_admin/front/cwlkj/search/kjxx/findDrawNotice?..."
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-xs text-slate-600">
+                        500 彩票网双色球地址（留空使用默认）
+                      </label>
+                      <input
+                        type="url"
+                        value={syncBackup500Url}
+                        onChange={(e) => setSyncBackup500Url(e.target.value)}
+                        placeholder="默认：https://datachart.500.com/ssq/history/newinc/history.php?limit={count}&sort=0"
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-xs text-slate-600">自定义 JSON 接口地址（可选）</label>
+                      <input
+                        type="url"
+                        value={syncCustomUrl}
+                        onChange={(e) => setSyncCustomUrl(e.target.value)}
+                        placeholder="例如：https://your-proxy.example.com/ssq?count={count}"
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono"
+                      />
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="space-y-1">
+                      <label className="text-xs text-slate-600">数据源优先级</label>
+                      <select
+                        value={dltSyncSourcePriority}
+                        onChange={(e) =>
+                          setDltSyncSourcePriority(e.target.value as DltSyncSourcePriority)
+                        }
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
+                      >
+                        {DLT_SOURCE_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-xs text-slate-600">
+                        体彩官网接口地址（留空使用默认，支持 <code className="bg-slate-100 px-1 rounded">{'{count}'}</code>）
+                      </label>
+                      <input
+                        type="url"
+                        value={dltSyncSportteryUrl}
+                        onChange={(e) => setDltSyncSportteryUrl(e.target.value)}
+                        placeholder="默认：https://webapi.sporttery.cn/gateway/lottery/getHistoryPageListV1.qry?gameNo=85&pageSize={count}..."
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-xs text-slate-600">
+                        500 彩票网大乐透地址（留空使用默认）
+                      </label>
+                      <input
+                        type="url"
+                        value={dltSyncBackup500Url}
+                        onChange={(e) => setDltSyncBackup500Url(e.target.value)}
+                        placeholder="默认：https://datachart.500.com/dlt/history/newinc/history.php?limit={count}&sort=0"
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-xs text-slate-600">自定义 JSON 接口地址（可选）</label>
+                      <input
+                        type="url"
+                        value={dltSyncCustomUrl}
+                        onChange={(e) => setDltSyncCustomUrl(e.target.value)}
+                        placeholder="例如：https://your-proxy.example.com/dlt?count={count}"
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono"
+                      />
+                    </div>
+                  </>
+                )}
               </div>
 
               {/* 定时拉取时间配置 */}
@@ -442,13 +584,19 @@ export function SettingsModal({
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-1.5">
                     <Clock className="w-4 h-4 text-red-600" />
-                    <h4 className="text-sm font-semibold text-slate-800">定时自动拉取计划（北京时间）</h4>
+                    <h4 className="text-sm font-semibold text-slate-800">
+                      {syncLotteryTab === 'dlt' ? '大乐透' : '双色球'}定时拉取计划（北京时间）
+                    </h4>
                   </div>
                   <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
                     <input
                       type="checkbox"
-                      checked={syncEnabled}
-                      onChange={(e) => setSyncEnabled(e.target.checked)}
+                      checked={curEnabled}
+                      onChange={(e) =>
+                        syncLotteryTab === 'dlt'
+                          ? setDltSyncEnabled(e.target.checked)
+                          : setSyncEnabled(e.target.checked)
+                      }
                       className="w-4 h-4 accent-red-600"
                     />
                     启用自动拉取
@@ -456,10 +604,12 @@ export function SettingsModal({
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-xs text-slate-600 block">拉取星期（双色球默认周二、周四、周日开奖）</label>
+                  <label className="text-xs text-slate-600 block">
+                    拉取星期（{syncLotteryTab === 'dlt' ? '大乐透默认周一、周三、周六开奖' : '双色球默认周二、周四、周日开奖'}）
+                  </label>
                   <div className="flex flex-wrap gap-1.5">
                     {WEEKDAYS.map((d) => {
-                      const active = syncDays.includes(d.value);
+                      const active = curDays.includes(d.value);
                       return (
                         <button
                           key={d.value}
@@ -480,13 +630,13 @@ export function SettingsModal({
 
                 <div className="space-y-1.5">
                   <label className="text-xs text-slate-600 block">
-                    拉取时间点（北京时间，Worker 每 15 分钟检查一次并在 15 分钟窗口内触发）
+                    拉取时间点（北京时间，Worker 每 15 分钟检查一次）
                   </label>
                   <div className="flex flex-wrap items-center gap-1.5 mb-2">
-                    {syncTimes.length === 0 ? (
+                    {curTimes.length === 0 ? (
                       <span className="text-xs text-slate-400">未添加任何时间点</span>
                     ) : (
-                      syncTimes.map((t) => (
+                      curTimes.map((t) => (
                         <span
                           key={t}
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-100 text-slate-800 text-xs font-mono"
@@ -523,13 +673,15 @@ export function SettingsModal({
                 </div>
 
                 <div className="flex items-center gap-2 text-xs text-slate-600">
-                  <label>每次定时拉取最近</label>
+                  <label>每次定时拉取最近（双彩种通用）</label>
                   <input
                     type="number"
                     min={1}
                     max={100}
                     value={syncFetchCount}
-                    onChange={(e) => setSyncFetchCount(Math.max(1, Math.min(100, Number(e.target.value) || 10)))}
+                    onChange={(e) =>
+                      setSyncFetchCount(Math.max(1, Math.min(100, Number(e.target.value) || 10)))
+                    }
                     className="w-16 text-center rounded-lg border border-slate-300 py-1 text-sm font-semibold text-slate-800"
                   />
                   <span>期开奖记录</span>
@@ -538,7 +690,6 @@ export function SettingsModal({
             </>
           ) : (
             <>
-              {/* 识图引擎优先级 */}
               <div className="space-y-2.5">
                 <label className="text-sm font-semibold text-slate-800 block">
                   彩票识图引擎优先级
@@ -570,7 +721,6 @@ export function SettingsModal({
                 </div>
               </div>
 
-              {/* Workers AI 模型 */}
               <div className="space-y-1.5">
                 <label className="text-xs font-semibold text-slate-700 block">
                   Cloudflare Workers AI 视觉模型名称
@@ -583,7 +733,6 @@ export function SettingsModal({
                 />
               </div>
 
-              {/* 外部 OpenAI 兼容 API */}
               <div className="rounded-xl border border-slate-200 p-4 space-y-3">
                 <div className="flex items-center justify-between">
                   <h4 className="text-sm font-semibold text-slate-800">

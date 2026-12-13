@@ -1,3 +1,5 @@
+export type LotteryType = 'ssq' | 'dlt';
+
 export interface DrawRecord {
   issue: string;
   drawDate: string;
@@ -97,6 +99,14 @@ export type SyncSourcePriority =
   | '500_only'
   | 'custom_only';
 
+export type DltSyncSourcePriority =
+  | 'sporttery_first'
+  | '500_first'
+  | 'custom_first'
+  | 'sporttery_only'
+  | '500_only'
+  | 'custom_only';
+
 export interface PublicSettings {
   ocrPriority: OcrPriority;
   workersAiModel: string;
@@ -114,12 +124,126 @@ export interface PublicSettings {
   syncFetchCount: number;     // 每次定时拉取期数 1..100
   lastAutoSyncAt: string;
   lastAutoSyncStatus: string;
+  dltSyncEnabled: boolean;
+  dltSyncSourcePriority: DltSyncSourcePriority;
+  dltSyncSportteryUrl: string;
+  dltSyncBackup500Url: string;
+  dltSyncCustomUrl: string;
+  dltSyncDays: number[];
+  dltSyncTimes: string[];
+  dltLastAutoSyncAt: string;
+  dltLastAutoSyncStatus: string;
   updatedAt: string;
 }
 
 export interface OcrResult {
   issue: string | null;
   entries: TicketEntry[];
+  notes: string;
+  warnings: string[];
+  engineUsed: 'workers_ai' | 'external';
+  fallbackUsed: boolean;
+}
+
+// ==================== 超级大乐透（DLT）类型 ====================
+
+export interface DltDrawRecord {
+  issue: string;
+  drawDate: string;
+  frontBalls: number[];       // 5 个前区号码 1..35
+  backBalls: number[];        // 2 个后区号码 1..12
+  prize1Count: number;
+  prize1Amount: number;
+  prize1AddCount: number;
+  prize1AddAmount: number;
+  prize2Count: number;
+  prize2Amount: number;
+  prize2AddCount: number;
+  prize2AddAmount: number;
+  fixedPrizes: Record<3 | 4 | 5 | 6 | 7, number>;
+  sales: number;
+  poolMoney: number;
+  source: string;
+  updatedAt: string;
+}
+
+export interface DltSingleTicket {
+  type: 'single';
+  fronts: number[];           // 5 个前区
+  backs: number[];            // 2 个后区
+  multiple: number;
+  additional: boolean;        // 是否追加投注（+1元/注）
+}
+
+export interface DltMultipleTicket {
+  type: 'multiple';
+  fronts: number[];           // 5..18 个前区
+  backs: number[];            // 2..12 个后区
+  multiple: number;
+  additional: boolean;
+}
+
+export interface DltDantuoTicket {
+  type: 'dantuo';
+  frontDan: number[];         // 1..4 个前区胆码
+  frontTuo: number[];         // 前区拖码（胆+拖 >= 6 且 <= 18）
+  backDan: number[];          // 0..1 个后区胆码
+  backTuo: number[];          // 后区拖码（胆+拖 >= 2 且 <= 12）
+  multiple: number;
+  additional: boolean;
+}
+
+export type DltTicketEntry = DltSingleTicket | DltMultipleTicket | DltDantuoTicket;
+
+export type DltPrizeLevel = 1 | 2 | 3 | 4 | 5 | 6 | 7;
+
+export interface DltPrizeTierSummary {
+  level: DltPrizeLevel;
+  label: string;
+  baseCount: number;
+  totalCount: number;
+  unitBasePrize: number;      // 基本单注奖金
+  unitAddPrize: number;       // 追加单注奖金（仅一/二等奖且追加时 > 0）
+  unitTotalPrize: number;     // 单注合计税前奖金
+  unitTax: number;            // 单注个税（合计超 10000 按 20%）
+  unitAfterTax: number;
+  grossAmount: number;
+  taxAmount: number;
+  netAmount: number;
+  isFloating: boolean;
+}
+
+export interface DltEntryCheckResult {
+  entry: DltTicketEntry;
+  bets: number;
+  cost: number;
+  hitFronts: number[];
+  hitFrontDan: number[];
+  hitBacks: number[];
+  hitBackDan: number[];
+  tiers: DltPrizeTierSummary[];
+  totalGross: number;
+  totalTax: number;
+  totalNet: number;
+  isWinner: boolean;
+}
+
+export interface DltCheckSummary {
+  draw: DltDrawRecord;
+  entries: DltEntryCheckResult[];
+  aggregatedTiers: DltPrizeTierSummary[];
+  totalBets: number;
+  totalCost: number;
+  totalGross: number;
+  totalTax: number;
+  totalNet: number;
+  isWinner: boolean;
+  floatingPrizeMissing: boolean;
+}
+
+export interface DltOcrResult {
+  issue: string | null;
+  entries: DltTicketEntry[];
   notes: string;
   warnings: string[];
   engineUsed: 'workers_ai' | 'external';

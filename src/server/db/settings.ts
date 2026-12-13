@@ -1,4 +1,9 @@
-import type { OcrPriority, PublicSettings, SyncSourcePriority } from '../../shared/types';
+import type {
+  DltSyncSourcePriority,
+  OcrPriority,
+  PublicSettings,
+  SyncSourcePriority,
+} from '../../shared/types';
 import { decryptSecret, encryptSecret, maskApiKey } from '../services/auth';
 
 export const DEFAULT_WORKERS_AI_MODEL = '@cf/meta/llama-3.2-11b-vision-instruct';
@@ -6,8 +11,15 @@ export const DEFAULT_CWL_URL =
   'https://www.cwl.gov.cn/cwl_admin/front/cwlkj/search/kjxx/findDrawNotice?name=ssq&issueCount={count}&issueStart=&issueEnd=&dayStart=&dayEnd=&pageNo=1&pageSize={count}&week=&systemType=PC';
 export const DEFAULT_500_URL =
   'https://datachart.500.com/ssq/history/newinc/history.php?limit={count}&sort=0';
-export const DEFAULT_SYNC_DAYS = [0, 2, 4]; // 周日、周二、周四
+export const DEFAULT_SYNC_DAYS = [0, 2, 4]; // 双色球：周日、周二、周四
 export const DEFAULT_SYNC_TIMES = ['21:30', '22:00', '22:30'];
+
+export const DEFAULT_DLT_SPORTTERY_URL =
+  'https://webapi.sporttery.cn/gateway/lottery/getHistoryPageListV1.qry?gameNo=85&provinceId=0&pageSize={count}&isVerify=1&pageNo=1';
+export const DEFAULT_DLT_500_URL =
+  'https://datachart.500.com/dlt/history/newinc/history.php?limit={count}&sort=0';
+export const DEFAULT_DLT_SYNC_DAYS = [1, 3, 6]; // 大乐透：周一、周三、周六
+export const DEFAULT_DLT_SYNC_TIMES = ['21:45', '22:15', '22:45'];
 
 export interface InternalSettings {
   ocrPriority: OcrPriority;
@@ -26,6 +38,16 @@ export interface InternalSettings {
   lastAutoSyncSlot: string;
   lastAutoSyncAt: string;
   lastAutoSyncStatus: string;
+  dltSyncEnabled: boolean;
+  dltSyncSourcePriority: DltSyncSourcePriority;
+  dltSyncSportteryUrl: string;
+  dltSyncBackup500Url: string;
+  dltSyncCustomUrl: string;
+  dltSyncDays: number[];
+  dltSyncTimes: string[];
+  dltLastAutoSyncSlot: string;
+  dltLastAutoSyncAt: string;
+  dltLastAutoSyncStatus: string;
   updatedAt: string;
 }
 
@@ -47,6 +69,16 @@ interface SettingsRow {
   last_auto_sync_slot?: string;
   last_auto_sync_at?: string;
   last_auto_sync_status?: string;
+  dlt_sync_enabled?: number;
+  dlt_sync_source_priority?: string;
+  dlt_sync_sporttery_url?: string;
+  dlt_sync_backup500_url?: string;
+  dlt_sync_custom_url?: string;
+  dlt_sync_days?: string;
+  dlt_sync_times?: string;
+  dlt_last_auto_sync_slot?: string;
+  dlt_last_auto_sync_at?: string;
+  dlt_last_auto_sync_status?: string;
   updated_at: string;
 }
 
@@ -66,6 +98,15 @@ const VALID_SYNC_PRIORITIES: SyncSourcePriority[] = [
   'custom_only',
 ];
 
+const VALID_DLT_SYNC_PRIORITIES: DltSyncSourcePriority[] = [
+  'sporttery_first',
+  '500_first',
+  'custom_first',
+  'sporttery_only',
+  '500_only',
+  'custom_only',
+];
+
 function sanitizeOcrPriority(value: string | undefined): OcrPriority {
   if (value && VALID_OCR_PRIORITIES.includes(value as OcrPriority)) {
     return value as OcrPriority;
@@ -80,28 +121,33 @@ function sanitizeSyncPriority(value: string | undefined): SyncSourcePriority {
   return 'cwl_first';
 }
 
-export function sanitizeSyncDays(days: unknown): number[] {
-  if (!Array.isArray(days)) return [...DEFAULT_SYNC_DAYS];
-  const valid = Array.from(
+function sanitizeDltSyncPriority(value: string | undefined): DltSyncSourcePriority {
+  if (value && VALID_DLT_SYNC_PRIORITIES.includes(value as DltSyncSourcePriority)) {
+    return value as DltSyncSourcePriority;
+  }
+  return 'sporttery_first';
+}
+
+export function sanitizeSyncDays(days: unknown, fallback = DEFAULT_SYNC_DAYS): number[] {
+  if (!Array.isArray(days)) return [...fallback];
+  return Array.from(
     new Set(
       days
         .map((d) => Number(d))
         .filter((d) => Number.isInteger(d) && d >= 0 && d <= 6),
     ),
   ).sort((a, b) => a - b);
-  return valid;
 }
 
-export function sanitizeSyncTimes(times: unknown): string[] {
-  if (!Array.isArray(times)) return [...DEFAULT_SYNC_TIMES];
-  const valid = Array.from(
+export function sanitizeSyncTimes(times: unknown, fallback = DEFAULT_SYNC_TIMES): string[] {
+  if (!Array.isArray(times)) return [...fallback];
+  return Array.from(
     new Set(
       times
         .map((t) => String(t).trim())
         .filter((t) => /^([01]\d|2[0-3]):[0-5]\d$/.test(t)),
     ),
   ).sort();
-  return valid;
 }
 
 function parseJsonArray(raw: string | undefined): unknown {
@@ -139,6 +185,16 @@ export async function getInternalSettings(
       lastAutoSyncSlot: '',
       lastAutoSyncAt: '',
       lastAutoSyncStatus: '',
+      dltSyncEnabled: true,
+      dltSyncSourcePriority: 'sporttery_first',
+      dltSyncSportteryUrl: '',
+      dltSyncBackup500Url: '',
+      dltSyncCustomUrl: '',
+      dltSyncDays: [...DEFAULT_DLT_SYNC_DAYS],
+      dltSyncTimes: [...DEFAULT_DLT_SYNC_TIMES],
+      dltLastAutoSyncSlot: '',
+      dltLastAutoSyncAt: '',
+      dltLastAutoSyncStatus: '',
       updatedAt: '',
     };
   }
@@ -161,12 +217,22 @@ export async function getInternalSettings(
     syncCwlUrl: row.sync_cwl_url || '',
     syncBackup500Url: row.sync_backup500_url || '',
     syncCustomUrl: row.sync_custom_url || '',
-    syncDays: sanitizeSyncDays(parseJsonArray(row.sync_days)),
-    syncTimes: sanitizeSyncTimes(parseJsonArray(row.sync_times)),
+    syncDays: sanitizeSyncDays(parseJsonArray(row.sync_days), DEFAULT_SYNC_DAYS),
+    syncTimes: sanitizeSyncTimes(parseJsonArray(row.sync_times), DEFAULT_SYNC_TIMES),
     syncFetchCount: Number.isInteger(fetchCount) && fetchCount >= 1 && fetchCount <= 100 ? fetchCount : 10,
     lastAutoSyncSlot: row.last_auto_sync_slot || '',
     lastAutoSyncAt: row.last_auto_sync_at || '',
     lastAutoSyncStatus: row.last_auto_sync_status || '',
+    dltSyncEnabled: row.dlt_sync_enabled === undefined ? true : Boolean(row.dlt_sync_enabled),
+    dltSyncSourcePriority: sanitizeDltSyncPriority(row.dlt_sync_source_priority),
+    dltSyncSportteryUrl: row.dlt_sync_sporttery_url || '',
+    dltSyncBackup500Url: row.dlt_sync_backup500_url || '',
+    dltSyncCustomUrl: row.dlt_sync_custom_url || '',
+    dltSyncDays: sanitizeSyncDays(parseJsonArray(row.dlt_sync_days), DEFAULT_DLT_SYNC_DAYS),
+    dltSyncTimes: sanitizeSyncTimes(parseJsonArray(row.dlt_sync_times), DEFAULT_DLT_SYNC_TIMES),
+    dltLastAutoSyncSlot: row.dlt_last_auto_sync_slot || '',
+    dltLastAutoSyncAt: row.dlt_last_auto_sync_at || '',
+    dltLastAutoSyncStatus: row.dlt_last_auto_sync_status || '',
     updatedAt: row.updated_at || '',
   };
 }
@@ -193,6 +259,15 @@ export async function getPublicSettings(
     syncFetchCount: s.syncFetchCount,
     lastAutoSyncAt: s.lastAutoSyncAt,
     lastAutoSyncStatus: s.lastAutoSyncStatus,
+    dltSyncEnabled: s.dltSyncEnabled,
+    dltSyncSourcePriority: s.dltSyncSourcePriority,
+    dltSyncSportteryUrl: s.dltSyncSportteryUrl,
+    dltSyncBackup500Url: s.dltSyncBackup500Url,
+    dltSyncCustomUrl: s.dltSyncCustomUrl,
+    dltSyncDays: s.dltSyncDays,
+    dltSyncTimes: s.dltSyncTimes,
+    dltLastAutoSyncAt: s.dltLastAutoSyncAt,
+    dltLastAutoSyncStatus: s.dltLastAutoSyncStatus,
     updatedAt: s.updatedAt,
   };
 }
@@ -212,6 +287,13 @@ export interface UpdateSettingsInput {
   syncDays?: number[];
   syncTimes?: string[];
   syncFetchCount?: number;
+  dltSyncEnabled?: boolean;
+  dltSyncSourcePriority?: DltSyncSourcePriority;
+  dltSyncSportteryUrl?: string;
+  dltSyncBackup500Url?: string;
+  dltSyncCustomUrl?: string;
+  dltSyncDays?: number[];
+  dltSyncTimes?: string[];
 }
 
 export async function updateSettings(
@@ -240,10 +322,18 @@ export async function updateSettings(
   const syncCwlUrl = (input.syncCwlUrl ?? current.syncCwlUrl).trim();
   const syncBackup500Url = (input.syncBackup500Url ?? current.syncBackup500Url).trim();
   const syncCustomUrl = (input.syncCustomUrl ?? current.syncCustomUrl).trim();
-  const syncDays = input.syncDays !== undefined ? sanitizeSyncDays(input.syncDays) : current.syncDays;
-  const syncTimes = input.syncTimes !== undefined ? sanitizeSyncTimes(input.syncTimes) : current.syncTimes;
+  const syncDays = input.syncDays !== undefined ? sanitizeSyncDays(input.syncDays, DEFAULT_SYNC_DAYS) : current.syncDays;
+  const syncTimes = input.syncTimes !== undefined ? sanitizeSyncTimes(input.syncTimes, DEFAULT_SYNC_TIMES) : current.syncTimes;
   const rawCount = input.syncFetchCount !== undefined ? Math.round(Number(input.syncFetchCount)) : current.syncFetchCount;
   const syncFetchCount = Number.isFinite(rawCount) ? Math.min(Math.max(rawCount, 1), 100) : 10;
+
+  const dltSyncEnabled = typeof input.dltSyncEnabled === 'boolean' ? input.dltSyncEnabled : current.dltSyncEnabled;
+  const dltSyncSourcePriority = sanitizeDltSyncPriority(input.dltSyncSourcePriority ?? current.dltSyncSourcePriority);
+  const dltSyncSportteryUrl = (input.dltSyncSportteryUrl ?? current.dltSyncSportteryUrl).trim();
+  const dltSyncBackup500Url = (input.dltSyncBackup500Url ?? current.dltSyncBackup500Url).trim();
+  const dltSyncCustomUrl = (input.dltSyncCustomUrl ?? current.dltSyncCustomUrl).trim();
+  const dltSyncDays = input.dltSyncDays !== undefined ? sanitizeSyncDays(input.dltSyncDays, DEFAULT_DLT_SYNC_DAYS) : current.dltSyncDays;
+  const dltSyncTimes = input.dltSyncTimes !== undefined ? sanitizeSyncTimes(input.dltSyncTimes, DEFAULT_DLT_SYNC_TIMES) : current.dltSyncTimes;
 
   const encryptedKey = finalKey && adminSecret ? await encryptSecret(finalKey, adminSecret) : '';
   const updatedAt = new Date().toISOString();
@@ -255,8 +345,12 @@ export async function updateSettings(
         external_api_base_url, external_api_key_enc, external_api_model,
         sync_enabled, sync_source_priority, sync_cwl_url, sync_backup500_url, sync_custom_url,
         sync_days, sync_times, sync_fetch_count,
-        last_auto_sync_slot, last_auto_sync_at, last_auto_sync_status, updated_at
-      ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        last_auto_sync_slot, last_auto_sync_at, last_auto_sync_status,
+        dlt_sync_enabled, dlt_sync_source_priority, dlt_sync_sporttery_url, dlt_sync_backup500_url, dlt_sync_custom_url,
+        dlt_sync_days, dlt_sync_times,
+        dlt_last_auto_sync_slot, dlt_last_auto_sync_at, dlt_last_auto_sync_status,
+        updated_at
+      ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         ocr_priority = excluded.ocr_priority,
         workers_ai_model = excluded.workers_ai_model,
@@ -271,6 +365,13 @@ export async function updateSettings(
         sync_days = excluded.sync_days,
         sync_times = excluded.sync_times,
         sync_fetch_count = excluded.sync_fetch_count,
+        dlt_sync_enabled = excluded.dlt_sync_enabled,
+        dlt_sync_source_priority = excluded.dlt_sync_source_priority,
+        dlt_sync_sporttery_url = excluded.dlt_sync_sporttery_url,
+        dlt_sync_backup500_url = excluded.dlt_sync_backup500_url,
+        dlt_sync_custom_url = excluded.dlt_sync_custom_url,
+        dlt_sync_days = excluded.dlt_sync_days,
+        dlt_sync_times = excluded.dlt_sync_times,
         updated_at = excluded.updated_at`,
     )
     .bind(
@@ -290,6 +391,16 @@ export async function updateSettings(
       current.lastAutoSyncSlot,
       current.lastAutoSyncAt,
       current.lastAutoSyncStatus,
+      dltSyncEnabled ? 1 : 0,
+      dltSyncSourcePriority,
+      dltSyncSportteryUrl,
+      dltSyncBackup500Url,
+      dltSyncCustomUrl,
+      JSON.stringify(dltSyncDays),
+      JSON.stringify(dltSyncTimes),
+      current.dltLastAutoSyncSlot,
+      current.dltLastAutoSyncAt,
+      current.dltLastAutoSyncStatus,
       updatedAt,
     )
     .run();
@@ -311,6 +422,15 @@ export async function updateSettings(
     syncFetchCount,
     lastAutoSyncAt: current.lastAutoSyncAt,
     lastAutoSyncStatus: current.lastAutoSyncStatus,
+    dltSyncEnabled,
+    dltSyncSourcePriority,
+    dltSyncSportteryUrl,
+    dltSyncBackup500Url,
+    dltSyncCustomUrl,
+    dltSyncDays,
+    dltSyncTimes,
+    dltLastAutoSyncAt: current.dltLastAutoSyncAt,
+    dltLastAutoSyncStatus: current.dltLastAutoSyncStatus,
     updatedAt,
   };
 }
@@ -329,6 +449,25 @@ export async function recordAutoSyncResult(
          last_auto_sync_slot = excluded.last_auto_sync_slot,
          last_auto_sync_at = excluded.last_auto_sync_at,
          last_auto_sync_status = excluded.last_auto_sync_status`,
+    )
+    .bind(slotKey, now, status, now)
+    .run();
+}
+
+export async function recordDltAutoSyncResult(
+  db: D1Database,
+  slotKey: string,
+  status: string,
+): Promise<void> {
+  const now = new Date().toISOString();
+  await db
+    .prepare(
+      `INSERT INTO app_settings (id, dlt_last_auto_sync_slot, dlt_last_auto_sync_at, dlt_last_auto_sync_status, updated_at)
+       VALUES (1, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         dlt_last_auto_sync_slot = excluded.dlt_last_auto_sync_slot,
+         dlt_last_auto_sync_at = excluded.dlt_last_auto_sync_at,
+         dlt_last_auto_sync_status = excluded.dlt_last_auto_sync_status`,
     )
     .bind(slotKey, now, status, now)
     .run();
