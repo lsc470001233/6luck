@@ -103,3 +103,22 @@ git push -u origin main
    git push
    ```
 5. **上线验收**：在 Cloudflare Dashboard 确认本次 GitHub 构建与 D1 迁移成功，并在生产网址抽检变更功能。
+
+---
+
+## SOP-06：自定义域名绑定与 Google AdSense 启用流程
+
+本项目已内置 `public/ads.txt`、隐私政策/免责声明弹窗及 `AdSlot` 响应式广告位组件。当准备好接入 Google AdSense 时按以下步骤启用：
+
+1. **绑定自定义域名**：
+   - 在 Cloudflare Dashboard → Worker `6luck` → **设置 → 域和路由 → 添加自定义域**，绑定你的顶级域名（例如 `6luck.example.com`）。
+2. **填写 `public/ads.txt`**：
+   - 取消 `public/ads.txt` 中的注释，填入 Google AdSense 分配的真实发布商 ID：
+     ```text
+     google.com, pub-你的真实ID, DIRECT, f08c47fec0942fa0
+     ```
+3. **配置构建环境变量**（注意：这次是**前端 Vite 构建变量**，应填在 Cloudflare **构建（Build）→ 变量和机密** 中！）：
+   - `VITE_ADSENSE_CLIENT`：`ca-pub-你的真实ID`
+   - `VITE_ADSENSE_SLOT_MAIN`：你在 AdSense 后台创建的响应式广告单元 Slot ID
+4. **推送并验证**：
+   - 推送 `public/ads.txt` 变更触发重新构建；访问 `https://你的域名/ads.txt` 确认可正常访问，且页面查奖区下方开始正常加载广告。

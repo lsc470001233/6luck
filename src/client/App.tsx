@@ -48,6 +48,7 @@ import {
   fetchLatestExtDraw,
   getAuthStatus,
 } from './api';
+import { AdSlot } from './components/AdSlot';
 import { Ball } from './components/Ball';
 import { DigitDrawBanner } from './components/DigitDrawBanner';
 import { DigitResultPanel } from './components/DigitResultPanel';
@@ -59,9 +60,12 @@ import { DrawBanner } from './components/DrawBanner';
 import { ExtDrawBanner } from './components/ExtDrawBanner';
 import { ExtResultPanel } from './components/ExtResultPanel';
 import { ExtTicketBuilder } from './components/ExtTicketBuilder';
+import { GuideSection } from './components/GuideSection';
+import { LegalModal, type LegalDocType } from './components/LegalModal';
 import { OcrUploader } from './components/OcrUploader';
 import { ResultPanel } from './components/ResultPanel';
 import { SettingsModal } from './components/SettingsModal';
+import { StatsAndHistoryPanel } from './components/StatsAndHistoryPanel';
 import { TicketBuilder } from './components/TicketBuilder';
 
 const LOTTERY_TABS: Array<{ id: LotteryType; label: string; activeClass: string }> = [
@@ -163,6 +167,7 @@ export default function App() {
   const [adminConfigured, setAdminConfigured] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [legalDoc, setLegalDoc] = useState<LegalDocType>(null);
   const [activeTab, setActiveTab] = useState<'manual' | 'ocr'>('manual');
   const [checking, setChecking] = useState(false);
   const [checkError, setCheckError] = useState('');
@@ -1027,11 +1032,69 @@ export default function App() {
         ) : (
           ssqSummary && <ResultPanel summary={ssqSummary} />
         )}
+
+        {/* 合规广告位（仅配置 VITE_ADSENSE_CLIENT 与 slot 时显示） */}
+        <AdSlot slotId={import.meta.env.VITE_ADSENSE_SLOT_MAIN as string | undefined} />
+
+        {/* 冷热号统计与历期开奖归档 */}
+        <StatsAndHistoryPanel
+          lotteryType={lotteryType}
+          ssqDraws={ssqDraws}
+          dltDraws={dltDraws}
+          digitDraws={currentDigitDraws}
+          extDraws={currentExtDraws}
+          onJumpToIssue={(issue) => {
+            if (isExt) {
+              setExtIssueMap((prev) => ({ ...prev, [lotteryType]: issue }));
+              setExtSummaryMap((prev) => ({ ...prev, [lotteryType]: null }));
+            } else if (isDigit) {
+              setDigitIssueMap((prev) => ({ ...prev, [lotteryType]: issue }));
+              setDigitSummaryMap((prev) => ({ ...prev, [lotteryType]: null }));
+            } else if (isDlt) {
+              setSelectedDltIssue(issue);
+              setDltSummary(null);
+            } else {
+              setSelectedSsqIssue(issue);
+              setSsqSummary(null);
+            }
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+        />
+
+        {/* 开奖时间、中奖概率与个税科普 */}
+        <GuideSection />
       </main>
 
-      <footer className="py-6 text-center text-xs text-slate-400">
-        6luck · 运行于 Cloudflare Workers + D1 + Workers AI · 仅提供官方开奖查询与算奖工具，不提供购彩服务，兑奖请以官方公告为准
+      <footer className="py-6 px-4 text-center text-xs text-slate-400 space-y-2 border-t border-slate-200/70 bg-white/60">
+        <div className="flex flex-wrap items-center justify-center gap-4 text-slate-500">
+          <button
+            type="button"
+            onClick={() => setLegalDoc('privacy')}
+            className="hover:text-slate-800 hover:underline cursor-pointer"
+          >
+            隐私政策
+          </button>
+          <button
+            type="button"
+            onClick={() => setLegalDoc('disclaimer')}
+            className="hover:text-slate-800 hover:underline cursor-pointer"
+          >
+            免责声明
+          </button>
+          <button
+            type="button"
+            onClick={() => setLegalDoc('about')}
+            className="hover:text-slate-800 hover:underline cursor-pointer"
+          >
+            关于 6luck
+          </button>
+        </div>
+        <p>
+          6luck · 运行于 Cloudflare Workers + D1 + Workers AI · 仅提供官方开奖查询与算奖工具，不提供购彩服务，兑奖请以官方公告为准
+        </p>
       </footer>
+
+      <LegalModal doc={legalDoc} onClose={() => setLegalDoc(null)} />
 
       <SettingsModal
         open={settingsOpen}

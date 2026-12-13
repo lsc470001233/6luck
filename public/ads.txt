@@ -1,0 +1,3 @@
+# Google AdSense ads.txt 配置文件
+# 申请通过后，取消下方注释并将 pub-0000000000000000 替换为你的真实发布商 ID：
+# google.com, pub-0000000000000000, DIRECT, f08c47fec0942fa0
