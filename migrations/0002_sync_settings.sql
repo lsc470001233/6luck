@@ -1,0 +1,11 @@
+ALTER TABLE app_settings ADD COLUMN sync_enabled INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE app_settings ADD COLUMN sync_source_priority TEXT NOT NULL DEFAULT 'cwl_first';
+ALTER TABLE app_settings ADD COLUMN sync_cwl_url TEXT NOT NULL DEFAULT '';
+ALTER TABLE app_settings ADD COLUMN sync_backup500_url TEXT NOT NULL DEFAULT '';
+ALTER TABLE app_settings ADD COLUMN sync_custom_url TEXT NOT NULL DEFAULT '';
+ALTER TABLE app_settings ADD COLUMN sync_days TEXT NOT NULL DEFAULT '[0,2,4]';
+ALTER TABLE app_settings ADD COLUMN sync_times TEXT NOT NULL DEFAULT '["21:30","22:00","22:30"]';
+ALTER TABLE app_settings ADD COLUMN sync_fetch_count INTEGER NOT NULL DEFAULT 10;
+ALTER TABLE app_settings ADD COLUMN last_auto_sync_slot TEXT NOT NULL DEFAULT '';
+ALTER TABLE app_settings ADD COLUMN last_auto_sync_at TEXT NOT NULL DEFAULT '';
+ALTER TABLE app_settings ADD COLUMN last_auto_sync_status TEXT NOT NULL DEFAULT '';

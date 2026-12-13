@@ -1,0 +1,706 @@
+import {
+  CheckCircle2,
+  Clock,
+  Database,
+  KeyRound,
+  Loader2,
+  LogOut,
+  Plus,
+  RefreshCw,
+  Save,
+  ShieldCheck,
+  Sparkles,
+  TestTube2,
+  X,
+} from 'lucide-react';
+import { useEffect, useState } from 'react';
+import type { OcrPriority, PublicSettings, SyncSourcePriority } from '../../shared/types';
+import {
+  getSettings,
+  loginAdmin,
+  logoutAdmin,
+  saveSettings,
+  syncDraws,
+  testExternalApi,
+} from '../api';
+
+interface SettingsModalProps {
+  open: boolean;
+  onClose: () => void;
+  adminConfigured: boolean;
+  authenticated: boolean;
+  onAuthChange: (authed: boolean) => void;
+  onSynced: () => void;
+}
+
+const OCR_PRIORITY_OPTIONS: Array<{ value: OcrPriority; label: string; desc: string }> = [
+  {
+    value: 'workers_ai_first',
+    label: '优先 Workers AI（失败自动回退外部 API）',
+    desc: '默认选项：优先用 Cloudflare 内置视觉模型，识别失败时自动切外部 API',
+  },
+  {
+    value: 'external_first',
+    label: '优先外部视觉 API（失败自动回退 Workers AI）',
+    desc: '配置外部 API 后推荐：优先用通义千问 VL / Gemini / GPT 等高精度识别',
+  },
+  {
+    value: 'workers_ai_only',
+    label: '仅使用 Cloudflare Workers AI',
+    desc: '不调用任何外部 API',
+  },
+  {
+    value: 'external_only',
+    label: '仅使用外部视觉 API',
+    desc: '仅调用下方配置的 OpenAI 兼容视觉接口',
+  },
+];
+
+const SYNC_SOURCE_OPTIONS: Array<{ value: SyncSourcePriority; label: string }> = [
+  { value: 'cwl_first', label: '优先福彩官网 → 失败回退 500 彩票网（推荐）' },
+  { value: '500_first', label: '优先 500 彩票网 → 失败回退福彩官网' },
+  { value: 'custom_first', label: '优先自定义 JSON 接口 → 失败回退官网/500' },
+  { value: 'cwl_only', label: '仅使用福彩官网接口' },
+  { value: '500_only', label: '仅使用 500 彩票网接口' },
+  { value: 'custom_only', label: '仅使用自定义 JSON 接口' },
+];
+
+const WEEKDAYS: Array<{ value: number; label: string }> = [
+  { value: 1, label: '周一' },
+  { value: 2, label: '周二' },
+  { value: 3, label: '周三' },
+  { value: 4, label: '周四' },
+  { value: 5, label: '周五' },
+  { value: 6, label: '周六' },
+  { value: 0, label: '周日' },
+];
+
+export function SettingsModal({
+  open,
+  onClose,
+  adminConfigured,
+  authenticated,
+  onAuthChange,
+  onSynced,
+}: SettingsModalProps) {
+  const [activeTab, setActiveTab] = useState<'sync' | 'ocr'>('sync');
+  const [password, setPassword] = useState('');
+  const [loginLoading, setLoginLoading] = useState(false);
+  const [settings, setSettings] = useState<PublicSettings | null>(null);
+  const [loadingSettings, setLoadingSettings] = useState(false);
+
+  // OCR 设置
+  const [ocrPriority, setOcrPriority] = useState<OcrPriority>('workers_ai_first');
+  const [workersAiModel, setWorkersAiModel] = useState('@cf/meta/llama-3.2-11b-vision-instruct');
+  const [externalApiBaseUrl, setExternalApiBaseUrl] = useState('');
+  const [externalApiKey, setExternalApiKey] = useState('');
+  const [clearKey, setClearKey] = useState(false);
+  const [externalApiModel, setExternalApiModel] = useState('');
+
+  // 开奖拉取设置
+  const [syncEnabled, setSyncEnabled] = useState(true);
+  const [syncSourcePriority, setSyncSourcePriority] = useState<SyncSourcePriority>('cwl_first');
+  const [syncCwlUrl, setSyncCwlUrl] = useState('');
+  const [syncBackup500Url, setSyncBackup500Url] = useState('');
+  const [syncCustomUrl, setSyncCustomUrl] = useState('');
+  const [syncDays, setSyncDays] = useState<number[]>([0, 2, 4]);
+  const [syncTimes, setSyncTimes] = useState<string[]>(['21:30', '22:00', '22:30']);
+  const [newTimeInput, setNewTimeInput] = useState('21:45');
+  const [syncFetchCount, setSyncFetchCount] = useState(10);
+
+  const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  useEffect(() => {
+    if (!open || !authenticated) return;
+    setLoadingSettings(true);
+    setFeedback(null);
+    getSettings()
+      .then(({ settings: s }) => {
+        setSettings(s);
+        setOcrPriority(s.ocrPriority);
+        setWorkersAiModel(s.workersAiModel);
+        setExternalApiBaseUrl(s.externalApiBaseUrl);
+        setExternalApiModel(s.externalApiModel);
+        setExternalApiKey('');
+        setClearKey(false);
+
+        setSyncEnabled(s.syncEnabled);
+        setSyncSourcePriority(s.syncSourcePriority);
+        setSyncCwlUrl(s.syncCwlUrl);
+        setSyncBackup500Url(s.syncBackup500Url);
+        setSyncCustomUrl(s.syncCustomUrl);
+        setSyncDays(s.syncDays);
+        setSyncTimes(s.syncTimes);
+        setSyncFetchCount(s.syncFetchCount);
+      })
+      .catch((err) => {
+        setFeedback({ type: 'err', text: err instanceof Error ? err.message : '加载设置失败' });
+      })
+      .finally(() => setLoadingSettings(false));
+  }, [open, authenticated]);
+
+  if (!open) return null;
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFeedback(null);
+    setLoginLoading(true);
+    try {
+      await loginAdmin(password);
+      setPassword('');
+      onAuthChange(true);
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : '登录失败' });
+    } finally {
+      setLoginLoading(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    await logoutAdmin();
+    onAuthChange(false);
+    setSettings(null);
+    setFeedback(null);
+  };
+
+  const toggleDay = (day: number) => {
+    setSyncDays((prev) =>
+      prev.includes(day) ? prev.filter((d) => d !== day) : [...prev, day].sort((a, b) => a - b),
+    );
+  };
+
+  const handleAddTime = () => {
+    const val = newTimeInput.trim();
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(val)) {
+      setFeedback({ type: 'err', text: '请输入合法的 24 小时制时间，例如 21:30' });
+      return;
+    }
+    if (!syncTimes.includes(val)) {
+      setSyncTimes((prev) => [...prev, val].sort());
+    }
+    setFeedback(null);
+  };
+
+  const handleRemoveTime = (t: string) => {
+    setSyncTimes((prev) => prev.filter((x) => x !== t));
+  };
+
+  const handleSave = async () => {
+    setFeedback(null);
+    setSaving(true);
+    try {
+      const { settings: updated } = await saveSettings({
+        ocrPriority,
+        workersAiModel,
+        externalApiBaseUrl,
+        externalApiKey: externalApiKey.trim() || undefined,
+        clearExternalApiKey: clearKey,
+        externalApiModel,
+        syncEnabled,
+        syncSourcePriority,
+        syncCwlUrl,
+        syncBackup500Url,
+        syncCustomUrl,
+        syncDays,
+        syncTimes,
+        syncFetchCount,
+      });
+      setSettings(updated);
+      setExternalApiKey('');
+      setClearKey(false);
+      setFeedback({ type: 'ok', text: '全部配置已保存到 Cloudflare D1 数据库（多设备共享生效）' });
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : '保存失败' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleTestExternal = async () => {
+    setFeedback(null);
+    setTesting(true);
+    try {
+      const res = await testExternalApi();
+      setFeedback({ type: res.ok ? 'ok' : 'err', text: res.message });
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : '连通性测试失败' });
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const handleSync = async (count: number) => {
+    setFeedback(null);
+    setSyncing(true);
+    try {
+      const res = await syncDraws(count);
+      setFeedback({
+        type: 'ok',
+        text: `同步成功（数据源：${res.source}），共更新 ${res.syncedCount} 期，最新期号 ${res.latestIssue}`,
+      });
+      onSynced();
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : '同步失败' });
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 overflow-y-auto">
+      <div className="w-full max-w-2xl rounded-2xl bg-white shadow-xl border border-slate-200 overflow-hidden my-auto">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100">
+          <div className="flex items-center gap-2 font-semibold text-slate-800">
+            <ShieldCheck className="w-5 h-5 text-red-600" />
+            系统管理与配置
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600 cursor-pointer"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {authenticated && (
+          <div className="flex border-b border-slate-200 bg-slate-50/70 px-5">
+            <button
+              type="button"
+              onClick={() => setActiveTab('sync')}
+              className={`py-2.5 px-4 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 border-b-2 transition cursor-pointer ${
+                activeTab === 'sync'
+                  ? 'border-red-600 text-red-600'
+                  : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <Database className="w-4 h-4" />
+              开奖数据源与拉取时间
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('ocr')}
+              className={`py-2.5 px-4 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 border-b-2 transition cursor-pointer ${
+                activeTab === 'ocr'
+                  ? 'border-red-600 text-red-600'
+                  : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <Sparkles className="w-4 h-4" />
+              识图（OCR）双引擎
+            </button>
+          </div>
+        )}
+
+        <div className="p-5 max-h-[75vh] overflow-y-auto space-y-5">
+          {!adminConfigured ? (
+            <div className="rounded-xl bg-amber-50 border border-amber-200 p-4 text-sm text-amber-800 space-y-2">
+              <p className="font-semibold">尚未配置服务端管理密码</p>
+              <p>
+                请在 Cloudflare Dashboard 的 Worker 设置中添加 Secret 环境变量{' '}
+                <code className="px-1.5 py-0.5 bg-white rounded">ADMIN_PASSWORD</code>
+                （本地开发请写入 <code className="px-1.5 py-0.5 bg-white rounded">.dev.vars</code>）。
+              </p>
+            </div>
+          ) : !authenticated ? (
+            <form onSubmit={handleLogin} className="space-y-4">
+              <p className="text-sm text-slate-600">
+                输入环境变量 <code className="px-1 bg-slate-100 rounded">ADMIN_PASSWORD</code>{' '}
+                验证身份后，即可解锁拍照识图、编辑开奖数据源与定时拉取计划以及配置外部视觉 API。
+              </p>
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-slate-600">管理密码</label>
+                <div className="relative">
+                  <KeyRound className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="请输入管理密码"
+                    autoFocus
+                    className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-red-500"
+                  />
+                </div>
+              </div>
+              <button
+                type="submit"
+                disabled={loginLoading || !password}
+                className="w-full py-2.5 rounded-xl bg-slate-900 text-white text-sm font-medium hover:bg-slate-800 disabled:opacity-50 flex items-center justify-center gap-2 cursor-pointer"
+              >
+                {loginLoading && <Loader2 className="w-4 h-4 animate-spin" />}
+                登录管理模式
+              </button>
+            </form>
+          ) : loadingSettings ? (
+            <div className="py-10 text-center text-slate-500 text-sm flex items-center justify-center gap-2">
+              <Loader2 className="w-4 h-4 animate-spin" />
+              正在读取服务端配置...
+            </div>
+          ) : activeTab === 'sync' ? (
+            <>
+              {/* 手动触发同步 */}
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-sm font-semibold text-slate-800">立即手动同步</h4>
+                    <p className="text-xs text-slate-500">
+                      按已保存的数据源配置立即拉取开奖记录并写入 D1（修改配置后请先点底部“保存配置”）
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={syncing}
+                    onClick={() => handleSync(30)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600 text-white text-xs font-medium hover:bg-red-700 disabled:opacity-50 cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
+                    同步最近 30 期
+                  </button>
+                  <button
+                    type="button"
+                    disabled={syncing}
+                    onClick={() => handleSync(100)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-700 text-xs font-medium hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
+                  >
+                    初始化同步最近 100 期
+                  </button>
+                </div>
+                {settings?.lastAutoSyncAt && (
+                  <p className="text-[11px] text-slate-500 pt-1">
+                    最近自动拉取：{new Date(settings.lastAutoSyncAt).toLocaleString('zh-CN')} ·{' '}
+                    <span className="font-medium text-slate-700">{settings.lastAutoSyncStatus}</span>
+                  </p>
+                )}
+              </div>
+
+              {/* 数据源配置 */}
+              <div className="rounded-xl border border-slate-200 p-4 space-y-3">
+                <h4 className="text-sm font-semibold text-slate-800">开奖数据源配置</h4>
+
+                <div className="space-y-1">
+                  <label className="text-xs text-slate-600">数据源优先级</label>
+                  <select
+                    value={syncSourcePriority}
+                    onChange={(e) => setSyncSourcePriority(e.target.value as SyncSourcePriority)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-red-500"
+                  >
+                    {SYNC_SOURCE_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-xs text-slate-600">
+                    福彩官网接口地址（留空使用默认官方地址，支持反代与 <code className="bg-slate-100 px-1 rounded">{'{count}'}</code> 占位符）
+                  </label>
+                  <input
+                    type="url"
+                    value={syncCwlUrl}
+                    onChange={(e) => setSyncCwlUrl(e.target.value)}
+                    placeholder="默认：https://www.cwl.gov.cn/cwl_admin/front/cwlkj/search/kjxx/findDrawNotice?..."
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-red-500"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-xs text-slate-600">
+                    500 彩票网接口地址（留空使用默认地址，支持 <code className="bg-slate-100 px-1 rounded">{'{count}'}</code>）
+                  </label>
+                  <input
+                    type="url"
+                    value={syncBackup500Url}
+                    onChange={(e) => setSyncBackup500Url(e.target.value)}
+                    placeholder="默认：https://datachart.500.com/ssq/history/newinc/history.php?limit={count}&sort=0"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-red-500"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-xs text-slate-600">
+                    自定义 JSON 接口地址（可选，兼容福彩官网 JSON 或标准数组 JSON）
+                  </label>
+                  <input
+                    type="url"
+                    value={syncCustomUrl}
+                    onChange={(e) => setSyncCustomUrl(e.target.value)}
+                    placeholder="例如：https://your-proxy.example.com/ssq?count={count}"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-red-500"
+                  />
+                </div>
+              </div>
+
+              {/* 定时拉取时间配置 */}
+              <div className="rounded-xl border border-slate-200 p-4 space-y-3.5">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1.5">
+                    <Clock className="w-4 h-4 text-red-600" />
+                    <h4 className="text-sm font-semibold text-slate-800">定时自动拉取计划（北京时间）</h4>
+                  </div>
+                  <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={syncEnabled}
+                      onChange={(e) => setSyncEnabled(e.target.checked)}
+                      className="w-4 h-4 accent-red-600"
+                    />
+                    启用自动拉取
+                  </label>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs text-slate-600 block">拉取星期（双色球默认周二、周四、周日开奖）</label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {WEEKDAYS.map((d) => {
+                      const active = syncDays.includes(d.value);
+                      return (
+                        <button
+                          key={d.value}
+                          type="button"
+                          onClick={() => toggleDay(d.value)}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition cursor-pointer ${
+                            active
+                              ? 'bg-red-600 border-red-600 text-white'
+                              : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                          }`}
+                        >
+                          {d.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs text-slate-600 block">
+                    拉取时间点（北京时间，Worker 每 15 分钟检查一次并在 15 分钟窗口内触发）
+                  </label>
+                  <div className="flex flex-wrap items-center gap-1.5 mb-2">
+                    {syncTimes.length === 0 ? (
+                      <span className="text-xs text-slate-400">未添加任何时间点</span>
+                    ) : (
+                      syncTimes.map((t) => (
+                        <span
+                          key={t}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-100 text-slate-800 text-xs font-mono"
+                        >
+                          {t}
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveTime(t)}
+                            className="text-slate-400 hover:text-red-600 cursor-pointer"
+                            title="移除"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </span>
+                      ))
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="time"
+                      value={newTimeInput}
+                      onChange={(e) => setNewTimeInput(e.target.value)}
+                      className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm font-mono"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddTime}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      添加时间点
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 text-xs text-slate-600">
+                  <label>每次定时拉取最近</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={100}
+                    value={syncFetchCount}
+                    onChange={(e) => setSyncFetchCount(Math.max(1, Math.min(100, Number(e.target.value) || 10)))}
+                    className="w-16 text-center rounded-lg border border-slate-300 py-1 text-sm font-semibold text-slate-800"
+                  />
+                  <span>期开奖记录</span>
+                </div>
+              </div>
+            </>
+          ) : (
+            <>
+              {/* 识图引擎优先级 */}
+              <div className="space-y-2.5">
+                <label className="text-sm font-semibold text-slate-800 block">
+                  彩票识图引擎优先级
+                </label>
+                <div className="space-y-2">
+                  {OCR_PRIORITY_OPTIONS.map((opt) => (
+                    <label
+                      key={opt.value}
+                      className={`flex items-start gap-2.5 rounded-xl border p-3 cursor-pointer transition ${
+                        ocrPriority === opt.value
+                          ? 'border-red-500 bg-red-50/40'
+                          : 'border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="ocrPriority"
+                        value={opt.value}
+                        checked={ocrPriority === opt.value}
+                        onChange={() => setOcrPriority(opt.value)}
+                        className="mt-1 accent-red-600"
+                      />
+                      <div>
+                        <div className="text-sm font-medium text-slate-800">{opt.label}</div>
+                        <div className="text-xs text-slate-500">{opt.desc}</div>
+                      </div>
+                    </label>
+                  ))}
+                </div>
+              </div>
+
+              {/* Workers AI 模型 */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-slate-700 block">
+                  Cloudflare Workers AI 视觉模型名称
+                </label>
+                <input
+                  type="text"
+                  value={workersAiModel}
+                  onChange={(e) => setWorkersAiModel(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-red-500"
+                />
+              </div>
+
+              {/* 外部 OpenAI 兼容 API */}
+              <div className="rounded-xl border border-slate-200 p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-sm font-semibold text-slate-800">
+                    外部视觉 API（OpenAI 兼容格式）
+                  </h4>
+                  <button
+                    type="button"
+                    disabled={testing}
+                    onClick={handleTestExternal}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+                  >
+                    {testing ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <TestTube2 className="w-3.5 h-3.5" />
+                    )}
+                    测试已保存的连接
+                  </button>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-xs text-slate-600">API Base URL</label>
+                  <input
+                    type="url"
+                    value={externalApiBaseUrl}
+                    onChange={(e) => setExternalApiBaseUrl(e.target.value)}
+                    placeholder="例如：https://dashscope.aliyuncs.com/compatible-mode/v1"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-red-500"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-xs text-slate-600">模型名称（Model）</label>
+                  <input
+                    type="text"
+                    value={externalApiModel}
+                    onChange={(e) => setExternalApiModel(e.target.value)}
+                    placeholder="例如：qwen-vl-max / gemini-2.5-flash / gpt-4o-mini"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-red-500"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs text-slate-600">
+                      API Key
+                      {settings?.hasExternalApiKey && !clearKey && (
+                        <span className="ml-2 text-emerald-600">
+                          （已加密保存：{settings.externalApiKeyMasked}）
+                        </span>
+                      )}
+                    </label>
+                    {settings?.hasExternalApiKey && (
+                      <button
+                        type="button"
+                        onClick={() => setClearKey((v) => !v)}
+                        className="text-xs text-red-600 hover:underline cursor-pointer"
+                      >
+                        {clearKey ? '取消清除' : '清除已保存 Key'}
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    type="password"
+                    value={externalApiKey}
+                    onChange={(e) => {
+                      setExternalApiKey(e.target.value);
+                      setClearKey(false);
+                    }}
+                    placeholder={
+                      settings?.hasExternalApiKey
+                        ? '留空则保持当前已保存的 API Key 不变'
+                        : '请输入外部 API Key（将加密存入 D1）'
+                    }
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-red-500"
+                  />
+                </div>
+              </div>
+            </>
+          )}
+
+          {authenticated && !loadingSettings && (
+            <div className="flex items-center justify-between pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium text-slate-500 hover:bg-slate-100 cursor-pointer"
+              >
+                <LogOut className="w-4 h-4" />
+                退出管理模式
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={handleSave}
+                className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-slate-900 text-white text-sm font-medium hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
+              >
+                {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+                保存全部配置
+              </button>
+            </div>
+          )}
+
+          {feedback && (
+            <div
+              className={`rounded-xl px-3.5 py-2.5 text-xs flex items-start gap-2 ${
+                feedback.type === 'ok'
+                  ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                  : 'bg-red-50 text-red-700 border border-red-200'
+              }`}
+            >
+              {feedback.type === 'ok' && <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />}
+              <span>{feedback.text}</span>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,353 @@
+import { validateTicket } from '../../shared/ssq';
+import type { OcrResult, TicketEntry } from '../../shared/types';
+import type { InternalSettings } from '../db/settings';
+
+const OCR_SYSTEM_PROMPT = `你是一个专业的中国福利彩票“双色球”票面识别助手。
+请仔细识别图片中的双色球彩票信息，并严格仅输出一个 JSON 对象，不要包含任何额外的解释、问候语或 Markdown 以外的内容。
+
+JSON 结构必须符合以下格式：
+{
+  "issue": "7位期号字符串，如 2026145；无法识别时为 null",
+  "entries": [
+    // 单式玩法示例（6个红球 01-33 + 1个蓝球 01-16）
+    { "type": "single", "reds": [1, 5, 12, 18, 25, 31], "blue": 8, "multiple": 1 },
+    // 复式玩法示例（红球>=6个或蓝球>=2个）
+    { "type": "multiple", "reds": [1, 5, 12, 18, 25, 31, 33], "blues": [8, 12], "multiple": 1 },
+    // 胆拖玩法示例
+    { "type": "dantuo", "redDan": [1, 5], "redTuo": [12, 18, 25, 31, 33], "blues": [8], "multiple": 1 }
+  ],
+  "notes": "如有模糊、反光或不确定的数字，在此简要说明，否则为空字符串"
+}
+
+识别注意事项：
+1. 红球号码范围 1-33，蓝球号码范围 1-16，所有号码输出为整数。
+2. 如果票面有多注单式号码（如 A/B/C/D/E 五注），请将每一注都作为独立对象放入 entries 数组中。
+3. 注意识别票面上的“倍数”（如 2倍、5倍），若未标明或为 1 倍则 multiple 填 1。
+4. 切勿编造票面上不存在的号码。`;
+
+interface RawOcrPayload {
+  issue?: unknown;
+  entries?: unknown[];
+  notes?: unknown;
+}
+
+function toIntArray(val: unknown): number[] {
+  if (!Array.isArray(val)) return [];
+  const seen = new Set<number>();
+  const out: number[] = [];
+  for (const item of val) {
+    const n = typeof item === 'number' ? Math.round(item) : Number(String(item).trim());
+    if (Number.isInteger(n) && !seen.has(n)) {
+      seen.add(n);
+      out.push(n);
+    }
+  }
+  return out.sort((a, b) => a - b);
+}
+
+function normalizeIssue(val: unknown): string | null {
+  if (val === null || val === undefined) return null;
+  const digits = String(val).replace(/\D/g, '');
+  if (digits.length === 7) return digits;
+  if (digits.length === 5) return `20${digits}`;
+  return null;
+}
+
+function extractJsonString(rawText: string): string {
+  const trimmed = rawText.trim();
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fenced) return fenced[1].trim();
+  const firstBrace = trimmed.indexOf('{');
+  const lastBrace = trimmed.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    return trimmed.slice(firstBrace, lastBrace + 1);
+  }
+  return trimmed;
+}
+
+/**
+ * 容错解析视觉模型输出的文本为标准 OcrResult 字段
+ */
+export function parseOcrResponse(rawText: string): {
+  issue: string | null;
+  entries: TicketEntry[];
+  notes: string;
+  warnings: string[];
+} {
+  const warnings: string[] = [];
+  let parsed: RawOcrPayload;
+
+  try {
+    const jsonStr = extractJsonString(rawText);
+    parsed = JSON.parse(jsonStr) as RawOcrPayload;
+  } catch {
+    throw new Error('视觉模型返回结果无法解析为 JSON');
+  }
+
+  const issue = normalizeIssue(parsed.issue);
+  const notes = typeof parsed.notes === 'string' ? parsed.notes.trim() : '';
+  const entries: TicketEntry[] = [];
+
+  if (!Array.isArray(parsed.entries)) {
+    warnings.push('未在识别结果中找到号码列表');
+    return { issue, entries, notes, warnings };
+  }
+
+  parsed.entries.forEach((rawItem, idx) => {
+    if (!rawItem || typeof rawItem !== 'object') return;
+    const item = rawItem as Record<string, unknown>;
+    const rawMultiple = Number(item.multiple ?? 1);
+    const multiple = Number.isInteger(rawMultiple) && rawMultiple >= 1 && rawMultiple <= 99 ? rawMultiple : 1;
+
+    let entry: TicketEntry | null = null;
+    const typeStr = String(item.type ?? 'single').toLowerCase();
+
+    if (typeStr === 'dantuo' || (Array.isArray(item.redDan) && item.redDan.length > 0)) {
+      const redDan = toIntArray(item.redDan);
+      const redTuo = toIntArray(item.redTuo);
+      const blues = Array.isArray(item.blues)
+        ? toIntArray(item.blues)
+        : item.blue !== undefined
+          ? toIntArray([item.blue])
+          : [];
+      entry = { type: 'dantuo', redDan, redTuo, blues, multiple };
+    } else {
+      const reds = toIntArray(item.reds);
+      const blues = Array.isArray(item.blues)
+        ? toIntArray(item.blues)
+        : item.blue !== undefined
+          ? toIntArray([item.blue])
+          : [];
+
+      if (typeStr === 'multiple' || reds.length > 6 || blues.length > 1) {
+        entry = { type: 'multiple', reds, blues, multiple };
+      } else if (blues.length === 1) {
+        entry = { type: 'single', reds, blue: blues[0], multiple };
+      }
+    }
+
+    if (!entry) {
+      warnings.push(`第 ${idx + 1} 注结构不完整，已跳过`);
+      return;
+    }
+
+    const err = validateTicket(entry);
+    if (err) {
+      warnings.push(`第 ${idx + 1} 注识别异常（${err}），已跳过，请人工核对`);
+      return;
+    }
+
+    entries.push(entry);
+  });
+
+  return { issue, entries, notes, warnings };
+}
+
+function uint8ArrayToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const chunk = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode(...chunk);
+  }
+  return btoa(binary);
+}
+
+async function runWorkersAiOcr(
+  ai: Ai,
+  model: string,
+  imageBytes: Uint8Array,
+  mimeType: string,
+): Promise<string> {
+  const dataUri = `data:${mimeType};base64,${uint8ArrayToBase64(imageBytes)}`;
+  const response = (await (ai as unknown as {
+    run: (model: string, input: Record<string, unknown>) => Promise<unknown>;
+  }).run(model, {
+    messages: [
+      { role: 'system', content: OCR_SYSTEM_PROMPT },
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: '请识别这张中国福利彩票双色球票面的期号、玩法、倍数和全部红蓝球号码，并严格返回 JSON。' },
+          { type: 'image_url', image_url: { url: dataUri } },
+        ],
+      },
+    ],
+    max_tokens: 1024,
+    temperature: 0.1,
+  })) as { response?: string; choices?: Array<{ message?: { content?: string } }> };
+
+  const text =
+    response?.response ??
+    response?.choices?.[0]?.message?.content ??
+    (typeof response === 'string' ? response : '');
+
+  if (!text) {
+    throw new Error('Workers AI 返回空内容');
+  }
+  return text;
+}
+
+async function runExternalVisionOcr(
+  settings: InternalSettings,
+  imageBytes: Uint8Array,
+  mimeType: string,
+): Promise<string> {
+  const baseUrl = settings.externalApiBaseUrl.replace(/\/+$/, '');
+  const endpoint = baseUrl.endsWith('/chat/completions')
+    ? baseUrl
+    : `${baseUrl}/chat/completions`;
+  const dataUri = `data:${mimeType};base64,${uint8ArrayToBase64(imageBytes)}`;
+
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${settings.externalApiKey}`,
+    },
+    body: JSON.stringify({
+      model: settings.externalApiModel,
+      temperature: 0.1,
+      max_tokens: 1024,
+      messages: [
+        { role: 'system', content: OCR_SYSTEM_PROMPT },
+        {
+          role: 'user',
+          content: [
+            {
+              type: 'text',
+              text: '请识别这张中国福利彩票双色球票面的期号、玩法、倍数和全部红蓝球号码，并严格返回 JSON。',
+            },
+            {
+              type: 'image_url',
+              image_url: { url: dataUri },
+            },
+          ],
+        },
+      ],
+    }),
+    signal: AbortSignal.timeout(30000),
+  });
+
+  if (!res.ok) {
+    const errBody = await res.text().catch(() => '');
+    throw new Error(`外部 API HTTP ${res.status}: ${errBody.slice(0, 200)}`);
+  }
+
+  const data = (await res.json()) as {
+    choices?: Array<{ message?: { content?: string | Array<{ text?: string }> } }>;
+  };
+
+  const content = data.choices?.[0]?.message?.content;
+  const text = Array.isArray(content)
+    ? content.map((c) => c.text ?? '').join('\n')
+    : (content ?? '');
+
+  if (!text) {
+    throw new Error('外部视觉 API 返回空内容');
+  }
+  return text;
+}
+
+export async function testExternalVisionApi(settings: InternalSettings): Promise<{
+  ok: boolean;
+  message: string;
+}> {
+  if (!settings.externalApiBaseUrl || !settings.externalApiKey || !settings.externalApiModel) {
+    return { ok: false, message: '请先完整填写外部 API Base URL、API Key 和 Model 名称' };
+  }
+
+  const baseUrl = settings.externalApiBaseUrl.replace(/\/+$/, '');
+  const endpoint = baseUrl.endsWith('/chat/completions')
+    ? baseUrl
+    : `${baseUrl}/chat/completions`;
+
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${settings.externalApiKey}`,
+    },
+    body: JSON.stringify({
+      model: settings.externalApiModel,
+      max_tokens: 16,
+      messages: [{ role: 'user', content: '请回复 OK' }],
+    }),
+    signal: AbortSignal.timeout(15000),
+  });
+
+  if (!res.ok) {
+    const errBody = await res.text().catch(() => '');
+    return { ok: false, message: `请求失败 (HTTP ${res.status}): ${errBody.slice(0, 180)}` };
+  }
+
+  return { ok: true, message: `连接成功，模型 ${settings.externalApiModel} 响应正常` };
+}
+
+export async function recognizeTicketImage(
+  ai: Ai,
+  settings: InternalSettings,
+  imageBytes: Uint8Array,
+  mimeType: string,
+): Promise<OcrResult> {
+  const hasExternal = Boolean(
+    settings.externalApiBaseUrl && settings.externalApiKey && settings.externalApiModel,
+  );
+
+  type Engine = 'workers_ai' | 'external';
+  let plan: Engine[] = [];
+
+  if (!hasExternal) {
+    if (settings.ocrPriority === 'external_only') {
+      throw new Error('当前设置为“仅使用外部 API”，但尚未完整配置外部 API 参数');
+    }
+    plan = ['workers_ai'];
+  } else {
+    switch (settings.ocrPriority) {
+      case 'external_first':
+        plan = ['external', 'workers_ai'];
+        break;
+      case 'workers_ai_only':
+        plan = ['workers_ai'];
+        break;
+      case 'external_only':
+        plan = ['external'];
+        break;
+      case 'workers_ai_first':
+      default:
+        plan = ['workers_ai', 'external'];
+        break;
+    }
+  }
+
+  const errors: string[] = [];
+
+  for (let i = 0; i < plan.length; i++) {
+    const engine = plan[i];
+    try {
+      const rawText =
+        engine === 'workers_ai'
+          ? await runWorkersAiOcr(ai, settings.workersAiModel, imageBytes, mimeType)
+          : await runExternalVisionOcr(settings, imageBytes, mimeType);
+
+      const parsed = parseOcrResponse(rawText);
+
+      // 若还有备选引擎且当前引擎完全没有识别出有效号码，则尝试回退
+      if (parsed.entries.length === 0 && i < plan.length - 1) {
+        errors.push(`${engine} 未识别出有效号码，已自动回退`);
+        continue;
+      }
+
+      return {
+        ...parsed,
+        warnings: [...errors, ...parsed.warnings],
+        engineUsed: engine,
+        fallbackUsed: i > 0,
+      };
+    } catch (err) {
+      errors.push(`${engine} 识别失败: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  throw new Error(errors.join('；'));
+}

@@ -1,0 +1,2 @@
+# 管理密码：用于登录设置页、调用图片识图（OCR）及手动同步开奖数据
+ADMIN_PASSWORD=change-me-to-a-strong-password

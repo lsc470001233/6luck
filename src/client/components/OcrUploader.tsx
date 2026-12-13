@@ -1,0 +1,145 @@
+import { Camera, Loader2, Lock, Sparkles, Upload } from 'lucide-react';
+import { useRef, useState } from 'react';
+import type { OcrResult } from '../../shared/types';
+import { ocrTicketImage } from '../api';
+
+interface OcrUploaderProps {
+  authenticated: boolean;
+  onOpenSettings: () => void;
+  onRecognized: (result: OcrResult) => void;
+}
+
+export function OcrUploader({ authenticated, onOpenSettings, onRecognized }: OcrUploaderProps) {
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [lastResult, setLastResult] = useState<OcrResult | null>(null);
+
+  const handleFileChange = async (file: File | undefined) => {
+    if (!file) return;
+    setError('');
+    setLastResult(null);
+
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    setPreviewUrl(URL.createObjectURL(file));
+
+    setLoading(true);
+    try {
+      const res = await ocrTicketImage(file);
+      setLastResult(res);
+      onRecognized(res);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '识别失败，请稍后重试');
+    } finally {
+      setLoading(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  if (!authenticated) {
+    return (
+      <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-8 text-center space-y-3">
+        <div className="w-11 h-11 mx-auto rounded-full bg-amber-100 text-amber-700 flex items-center justify-center">
+          <Lock className="w-5 h-5" />
+        </div>
+        <h3 className="font-semibold text-slate-800">拍照识图需验证管理密码</h3>
+        <p className="text-sm text-slate-500 max-w-md mx-auto">
+          为防止他人盗刷 Cloudflare Workers AI 或外部视觉模型额度，图片识别功能需先登录管理密码。
+        </p>
+        <button
+          type="button"
+          onClick={onOpenSettings}
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 text-white text-sm font-medium hover:bg-slate-800 cursor-pointer"
+        >
+          输入管理密码解锁
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      <div
+        onClick={() => !loading && fileInputRef.current?.click()}
+        className={`relative rounded-xl border-2 border-dashed p-6 text-center transition ${
+          loading
+            ? 'border-slate-200 bg-slate-50 cursor-wait'
+            : 'border-slate-300 hover:border-red-400 hover:bg-red-50/30 cursor-pointer'
+        }`}
+      >
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/jpeg,image/png,image/webp"
+          capture="environment"
+          className="hidden"
+          onChange={(e) => handleFileChange(e.target.files?.[0])}
+        />
+
+        {loading ? (
+          <div className="py-4 space-y-2">
+            <Loader2 className="w-8 h-8 mx-auto text-red-600 animate-spin" />
+            <p className="text-sm font-medium text-slate-700">正在识别彩票号码，请稍候...</p>
+            <p className="text-xs text-slate-500">已自动按设置优先级路由视觉模型</p>
+          </div>
+        ) : (
+          <div className="py-3 space-y-2.5">
+            <div className="flex justify-center gap-2 text-red-600">
+              <Camera className="w-7 h-7" />
+              <Upload className="w-7 h-7" />
+            </div>
+            <p className="text-sm font-medium text-slate-800">点击拍照或选择双色球彩票图片</p>
+            <p className="text-xs text-slate-500">
+              支持单式、复式、胆拖及多注票面；识别结果将自动填入下方列表供您人工核对
+            </p>
+          </div>
+        )}
+      </div>
+
+      {previewUrl && (
+        <div className="flex items-start gap-3 rounded-xl bg-slate-50 border border-slate-200 p-3">
+          <img
+            src={previewUrl}
+            alt="已上传彩票预览"
+            className="w-20 h-20 object-cover rounded-lg border border-slate-200 shrink-0"
+          />
+          <div className="text-xs space-y-1.5 flex-1 min-w-0">
+            {lastResult && (
+              <>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 font-medium">
+                    <Sparkles className="w-3 h-3" />
+                    引擎：{lastResult.engineUsed === 'workers_ai' ? 'Cloudflare Workers AI' : '外部视觉 API'}
+                  </span>
+                  {lastResult.fallbackUsed && (
+                    <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
+                      已自动回退
+                    </span>
+                  )}
+                  {lastResult.issue && (
+                    <span className="px-2 py-0.5 rounded-full bg-blue-100 text-blue-700">
+                      识别期号：{lastResult.issue}
+                    </span>
+                  )}
+                </div>
+                <p className="text-slate-600">
+                  成功解析 <strong>{lastResult.entries.length}</strong> 组号码，请务必对照原票核对无误后再算奖。
+                </p>
+                {lastResult.notes && <p className="text-slate-500">模型备注：{lastResult.notes}</p>}
+                {lastResult.warnings.length > 0 && (
+                  <ul className="text-amber-700 list-disc pl-4 space-y-0.5">
+                    {lastResult.warnings.map((w, idx) => (
+                      <li key={idx}>{w}</li>
+                    ))}
+                  </ul>
+                )}
+              </>
+            )}
+            {error && <p className="text-red-600 font-medium">{error}</p>}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
