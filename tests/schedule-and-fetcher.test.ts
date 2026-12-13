@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseCustomJsonDraws } from '../src/server/services/fetcher';
+import { parse500HtmlDraws, parseCustomJsonDraws } from '../src/server/services/fetcher';
 import { findMatchingSyncSlot, getBeijingTimeParts } from '../src/server/services/schedule';
 
 describe('Beijing time schedule matcher', () => {
@@ -47,5 +47,28 @@ describe('Custom JSON draw parser', () => {
     expect(draws[0].redBalls).toEqual([2, 8, 14, 20, 27, 32]);
     expect(draws[0].blueBall).toBe(11);
     expect(draws[0].source).toBe('custom');
+  });
+
+  it('parses real 500.com HTML rows with commented td cells', () => {
+    const html = `
+      <tbody id="tdata">
+        <tr class="t_tr1"><!--<td>2</td>--><td>26142</td><td class="t_cfont2">01</td><td class="t_cfont2">03</td><td class="t_cfont2">05</td><td class="t_cfont2">15</td><td class="t_cfont2">21</td><td class="t_cfont2">22</td><td class="t_cfont4">08</td><td class="t_cfont4">&nbsp;</td><td>1,236,129,561</td><td>4</td><td>9,162,729</td><td>85</td><td>244,866</td><td>400,318,746</td><td>2026-12-10</td></tr>
+      </tbody>
+    `;
+    const draws = parse500HtmlDraws(html);
+    expect(draws).toHaveLength(1);
+    expect(draws[0]).toMatchObject({
+      issue: '2026142',
+      drawDate: '2026-12-10',
+      redBalls: [1, 3, 5, 15, 21, 22],
+      blueBall: 8,
+      prize1Count: 4,
+      prize1Amount: 9162729,
+      prize2Count: 85,
+      prize2Amount: 244866,
+      sales: 400318746,
+      poolMoney: 1236129561,
+      source: '500',
+    });
   });
 });

@@ -17,7 +17,7 @@
     {
       "binding": "DB",
       "database_name": "sixluck-db",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "b6a19040-7055-44a9-b341-a954d4a6e91f",
       "migrations_dir": "migrations"
     }
   ],

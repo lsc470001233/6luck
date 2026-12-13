@@ -117,29 +117,10 @@ export async function fetchFromCwl(count = 30, urlTemplate = ''): Promise<DrawRe
   return records;
 }
 
-/**
- * 数据源 2：500 彩票网历史开奖数据表（支持自定义 URL/反代）
- */
-export async function fetchFrom500(count = 30, urlTemplate = ''): Promise<DrawRecord[]> {
-  const safeCount = Math.min(Math.max(count, 1), 100);
-  const url = renderUrlTemplate(urlTemplate, DEFAULT_500_URL, safeCount);
-
-  const res = await fetch(url, {
-    headers: {
-      'User-Agent':
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-      Referer: 'https://datachart.500.com/ssq/history/history.shtml',
-    },
-    signal: AbortSignal.timeout(12000),
-  });
-
-  if (!res.ok) {
-    throw new Error(`500 彩票网 HTTP ${res.status}`);
-  }
-
-  const html = await res.text();
-  const tbodyMatch = html.match(/<tbody[^>]*id=["']tdata["'][^>]*>([\s\S]*?)<\/tbody>/i);
-  const body = tbodyMatch ? tbodyMatch[1] : html;
+export function parse500HtmlDraws(html: string): DrawRecord[] {
+  const cleanedHtml = html.replace(/<!--[\s\S]*?-->/g, '');
+  const tbodyMatch = cleanedHtml.match(/<tbody[^>]*id=["']tdata["'][^>]*>([\s\S]*?)<\/tbody>/i);
+  const body = tbodyMatch ? tbodyMatch[1] : cleanedHtml;
   const rowMatches = body.match(/<tr[^>]*>[\s\S]*?<\/tr>/gi) ?? [];
 
   const now = new Date().toISOString();
@@ -181,6 +162,32 @@ export async function fetchFrom500(count = 30, urlTemplate = ''): Promise<DrawRe
       updatedAt: now,
     });
   }
+
+  return records;
+}
+
+/**
+ * 数据源 2：500 彩票网历史开奖数据表（支持自定义 URL/反代）
+ */
+export async function fetchFrom500(count = 30, urlTemplate = ''): Promise<DrawRecord[]> {
+  const safeCount = Math.min(Math.max(count, 1), 100);
+  const url = renderUrlTemplate(urlTemplate, DEFAULT_500_URL, safeCount);
+
+  const res = await fetch(url, {
+    headers: {
+      'User-Agent':
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      Referer: 'https://datachart.500.com/ssq/history/history.shtml',
+    },
+    signal: AbortSignal.timeout(12000),
+  });
+
+  if (!res.ok) {
+    throw new Error(`500 彩票网 HTTP ${res.status}`);
+  }
+
+  const html = await res.text();
+  const records = parse500HtmlDraws(html);
 
   if (records.length === 0) {
     throw new Error('500 彩票网未解析到有效开奖记录');
