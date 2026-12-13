@@ -11,6 +11,10 @@ import type {
   DltSyncSourcePriority,
   DltTicketEntry,
   DrawRecord,
+  ExtCheckSummary,
+  ExtDrawRecord,
+  ExtLotteryType,
+  ExtTicketEntry,
   LotteryType,
   OcrPriority,
   OcrResult,
@@ -69,6 +73,32 @@ export async function checkDigitTickets(
   issue: string | undefined,
   entries: DigitTicketEntry[],
 ): Promise<DigitCheckSummary> {
+  return requestJson('/api/check', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ lotteryType, issue, entries }),
+  });
+}
+
+export async function fetchExtDraws(
+  lotteryType: ExtLotteryType,
+  limit = 50,
+  offset = 0,
+): Promise<{ draws: ExtDrawRecord[]; total: number }> {
+  return requestJson(`/api/draws?type=${lotteryType}&limit=${limit}&offset=${offset}`);
+}
+
+export async function fetchLatestExtDraw(
+  lotteryType: ExtLotteryType,
+): Promise<{ draw: ExtDrawRecord | null }> {
+  return requestJson(`/api/draws/latest?type=${lotteryType}`);
+}
+
+export async function checkExtTickets(
+  lotteryType: ExtLotteryType,
+  issue: string | undefined,
+  entries: ExtTicketEntry[],
+): Promise<ExtCheckSummary> {
   return requestJson('/api/check', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

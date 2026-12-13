@@ -315,6 +315,9 @@ export function SettingsModal({
         fc3d: '福彩 3D',
         pl3: '排列 3',
         pl5: '排列 5',
+        kl8: '快乐 8',
+        qlc: '七乐彩',
+        qxc: '七星彩',
       };
       setFeedback({
         type: 'ok',
@@ -475,7 +478,7 @@ export function SettingsModal({
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  3D / 排列3 / 排列5
+                  3D / 排列 / 快乐8 / 七乐彩 / 七星彩
                 </button>
               </div>
 
@@ -521,6 +524,30 @@ export function SettingsModal({
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-medium hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
                     >
                       同步排列 5 (30期)
+                    </button>
+                    <button
+                      type="button"
+                      disabled={syncing}
+                      onClick={() => handleSync(30, 'kl8')}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-teal-600 text-white text-xs font-medium hover:bg-teal-700 disabled:opacity-50 cursor-pointer"
+                    >
+                      同步快乐 8 (30期)
+                    </button>
+                    <button
+                      type="button"
+                      disabled={syncing}
+                      onClick={() => handleSync(30, 'qlc')}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-teal-600 text-white text-xs font-medium hover:bg-teal-700 disabled:opacity-50 cursor-pointer"
+                    >
+                      同步七乐彩 (30期)
+                    </button>
+                    <button
+                      type="button"
+                      disabled={syncing}
+                      onClick={() => handleSync(30, 'qxc')}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-teal-600 text-white text-xs font-medium hover:bg-teal-700 disabled:opacity-50 cursor-pointer"
+                    >
+                      同步七星彩 (30期)
                     </button>
                   </div>
                 ) : (

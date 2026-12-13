@@ -11,7 +11,8 @@ import {
 import { useCallback, useEffect, useState } from 'react';
 import { countDigitTicketBets, DIGIT_GAME_META, getDigitModeLabel } from '../shared/digits';
 import { countDltTicketBets, DLT_ADD_PRICE, DLT_BASE_PRICE } from '../shared/dlt';
-import { BET_UNIT_PRICE, countTicketBets } from '../shared/ssq';
+import { countExtTicketBets, EXT_GAME_META } from '../shared/ext-games';
+import { BET_UNIT_PRICE, countTicketBets, formatBall } from '../shared/ssq';
 import type {
   CheckSummary,
   DigitCheckSummary,
@@ -24,6 +25,10 @@ import type {
   DltOcrResult,
   DltTicketEntry,
   DrawRecord,
+  ExtCheckSummary,
+  ExtDrawRecord,
+  ExtLotteryType,
+  ExtTicketEntry,
   LotteryType,
   OcrResult,
   TicketEntry,
@@ -31,13 +36,16 @@ import type {
 import {
   checkDigitTickets,
   checkDltTickets,
+  checkExtTickets,
   checkTickets,
   fetchDigitDraws,
   fetchDltDraws,
   fetchDraws,
+  fetchExtDraws,
   fetchLatestDigitDraw,
   fetchLatestDltDraw,
   fetchLatestDraw,
+  fetchLatestExtDraw,
   getAuthStatus,
 } from './api';
 import { Ball } from './components/Ball';
@@ -48,6 +56,9 @@ import { DltDrawBanner } from './components/DltDrawBanner';
 import { DltResultPanel } from './components/DltResultPanel';
 import { DltTicketBuilder } from './components/DltTicketBuilder';
 import { DrawBanner } from './components/DrawBanner';
+import { ExtDrawBanner } from './components/ExtDrawBanner';
+import { ExtResultPanel } from './components/ExtResultPanel';
+import { ExtTicketBuilder } from './components/ExtTicketBuilder';
 import { OcrUploader } from './components/OcrUploader';
 import { ResultPanel } from './components/ResultPanel';
 import { SettingsModal } from './components/SettingsModal';
@@ -59,10 +70,17 @@ const LOTTERY_TABS: Array<{ id: LotteryType; label: string; activeClass: string 
   { id: 'fc3d', label: '福彩3D', activeClass: 'bg-white text-indigo-700 shadow-sm' },
   { id: 'pl3', label: '排列3', activeClass: 'bg-white text-indigo-700 shadow-sm' },
   { id: 'pl5', label: '排列5', activeClass: 'bg-white text-indigo-700 shadow-sm' },
+  { id: 'kl8', label: '快乐8', activeClass: 'bg-white text-teal-700 shadow-sm' },
+  { id: 'qlc', label: '七乐彩', activeClass: 'bg-white text-teal-700 shadow-sm' },
+  { id: 'qxc', label: '七星彩', activeClass: 'bg-white text-teal-700 shadow-sm' },
 ];
 
 function isDigitGame(t: LotteryType): t is DigitLotteryType {
   return t === 'fc3d' || t === 'pl3' || t === 'pl5';
+}
+
+function isExtGame(t: LotteryType): t is ExtLotteryType {
+  return t === 'kl8' || t === 'qlc' || t === 'qxc';
 }
 
 export default function App() {
@@ -111,6 +129,34 @@ export default function App() {
     fc3d: null,
     pl3: null,
     pl5: null,
+  });
+
+  // 扩展数字彩状态（快乐8 / 七乐彩 / 七星彩）
+  const [extDrawsMap, setExtDrawsMap] = useState<Record<ExtLotteryType, ExtDrawRecord[]>>({
+    kl8: [],
+    qlc: [],
+    qxc: [],
+  });
+  const [extIssueMap, setExtIssueMap] = useState<Record<ExtLotteryType, string>>({
+    kl8: '',
+    qlc: '',
+    qxc: '',
+  });
+  const [extLoadedMap, setExtLoadedMap] = useState<Record<ExtLotteryType, boolean>>({
+    kl8: false,
+    qlc: false,
+    qxc: false,
+  });
+  const [loadingExt, setLoadingExt] = useState(false);
+  const [extEntriesMap, setExtEntriesMap] = useState<Record<ExtLotteryType, ExtTicketEntry[]>>({
+    kl8: [],
+    qlc: [],
+    qxc: [],
+  });
+  const [extSummaryMap, setExtSummaryMap] = useState<Record<ExtLotteryType, ExtCheckSummary | null>>({
+    kl8: null,
+    qlc: null,
+    qxc: null,
   });
 
   // 鉴权与通用状态
@@ -190,6 +236,30 @@ export default function App() {
     }
   }, []);
 
+  const loadExtDraws = useCallback(async (game: ExtLotteryType) => {
+    setLoadingExt(true);
+    try {
+      let { draws: list } = await fetchExtDraws(game, 60, 0);
+      if (list.length === 0) {
+        const latestRes = await fetchLatestExtDraw(game);
+        if (latestRes.draw) {
+          const refreshed = await fetchExtDraws(game, 60, 0);
+          list = refreshed.draws.length > 0 ? refreshed.draws : [latestRes.draw];
+        }
+      }
+      setExtDrawsMap((prev) => ({ ...prev, [game]: list }));
+      setExtIssueMap((prev) => ({
+        ...prev,
+        [game]: prev[game] && list.some((d) => d.issue === prev[game]) ? prev[game] : (list[0]?.issue ?? ''),
+      }));
+      setExtLoadedMap((prev) => ({ ...prev, [game]: true }));
+    } catch {
+      setExtLoadedMap((prev) => ({ ...prev, [game]: true }));
+    } finally {
+      setLoadingExt(false);
+    }
+  }, []);
+
   useEffect(() => {
     loadSsqDraws();
     getAuthStatus()
@@ -205,11 +275,14 @@ export default function App() {
       loadDltDraws();
     } else if (isDigitGame(lotteryType) && !digitLoadedMap[lotteryType]) {
       loadDigitDraws(lotteryType);
+    } else if (isExtGame(lotteryType) && !extLoadedMap[lotteryType]) {
+      loadExtDraws(lotteryType);
     }
-  }, [lotteryType, dltLoadedOnce, digitLoadedMap, loadDltDraws, loadDigitDraws]);
+  }, [lotteryType, dltLoadedOnce, digitLoadedMap, extLoadedMap, loadDltDraws, loadDigitDraws, loadExtDraws]);
 
   const isDlt = lotteryType === 'dlt';
   const isDigit = isDigitGame(lotteryType);
+  const isExt = isExtGame(lotteryType);
 
   const selectedSsqDraw = ssqDraws.find((d) => d.issue === selectedSsqIssue) ?? ssqDraws[0] ?? null;
   const selectedDltDraw = dltDraws.find((d) => d.issue === selectedDltIssue) ?? dltDraws[0] ?? null;
@@ -219,6 +292,13 @@ export default function App() {
     : null;
   const currentDigitEntries = isDigit ? digitEntriesMap[lotteryType] : [];
   const currentDigitSummary = isDigit ? digitSummaryMap[lotteryType] : null;
+
+  const currentExtDraws = isExt ? extDrawsMap[lotteryType] : [];
+  const selectedExtDraw = isExt
+    ? (currentExtDraws.find((d) => d.issue === extIssueMap[lotteryType]) ?? currentExtDraws[0] ?? null)
+    : null;
+  const currentExtEntries = isExt ? extEntriesMap[lotteryType] : [];
+  const currentExtSummary = isExt ? extSummaryMap[lotteryType] : null;
 
   const handleSsqOcr = (result: OcrResult) => {
     if (result.issue && ssqDraws.some((d) => d.issue === result.issue)) {
@@ -261,7 +341,14 @@ export default function App() {
     setCheckError('');
     setChecking(true);
     try {
-      if (isDigit) {
+      if (isExt) {
+        if (currentExtEntries.length === 0) {
+          setCheckError(`请先添加至少一组${EXT_GAME_META[lotteryType].name}号码`);
+          return;
+        }
+        const res = await checkExtTickets(lotteryType, selectedExtDraw?.issue, currentExtEntries);
+        setExtSummaryMap((prev) => ({ ...prev, [lotteryType]: res }));
+      } else if (isDigit) {
         if (currentDigitEntries.length === 0) {
           setCheckError(`请先添加至少一组${DIGIT_GAME_META[lotteryType].name}号码`);
           return;
@@ -290,27 +377,35 @@ export default function App() {
     }
   };
 
-  const currentGameLabel = isDigit
-    ? DIGIT_GAME_META[lotteryType].name
-    : isDlt
-      ? '超级大乐透'
-      : '双色球';
-  const currentIssue = isDigit
-    ? selectedDigitDraw?.issue
-    : isDlt
-      ? selectedDltDraw?.issue
-      : selectedSsqDraw?.issue;
-  const currentCount = isDigit
-    ? currentDigitEntries.length
-    : isDlt
-      ? dltEntries.length
-      : ssqEntries.length;
+  const currentGameLabel = isExt
+    ? EXT_GAME_META[lotteryType].name
+    : isDigit
+      ? DIGIT_GAME_META[lotteryType].name
+      : isDlt
+        ? '超级大乐透'
+        : '双色球';
+  const currentIssue = isExt
+    ? selectedExtDraw?.issue
+    : isDigit
+      ? selectedDigitDraw?.issue
+      : isDlt
+        ? selectedDltDraw?.issue
+        : selectedSsqDraw?.issue;
+  const currentCount = isExt
+    ? currentExtEntries.length
+    : isDigit
+      ? currentDigitEntries.length
+      : isDlt
+        ? dltEntries.length
+        : ssqEntries.length;
 
-  const totalPendingBets = isDigit
-    ? currentDigitEntries.reduce((sum, e) => sum + countDigitTicketBets(e) * e.multiple, 0)
-    : isDlt
-      ? dltEntries.reduce((sum, e) => sum + countDltTicketBets(e) * e.multiple, 0)
-      : ssqEntries.reduce((sum, e) => sum + countTicketBets(e) * e.multiple, 0);
+  const totalPendingBets = isExt
+    ? currentExtEntries.reduce((sum, e) => sum + countExtTicketBets(e) * e.multiple, 0)
+    : isDigit
+      ? currentDigitEntries.reduce((sum, e) => sum + countDigitTicketBets(e) * e.multiple, 0)
+      : isDlt
+        ? dltEntries.reduce((sum, e) => sum + countDltTicketBets(e) * e.multiple, 0)
+        : ssqEntries.reduce((sum, e) => sum + countTicketBets(e) * e.multiple, 0);
 
   const totalPendingCost = isDlt
     ? dltEntries.reduce(
@@ -320,17 +415,21 @@ export default function App() {
       )
     : totalPendingBets * BET_UNIT_PRICE;
 
-  const accentBtn = isDigit
-    ? 'bg-indigo-600 hover:bg-indigo-700'
-    : isDlt
-      ? 'bg-amber-600 hover:bg-amber-700'
-      : 'bg-red-600 hover:bg-red-700';
+  const accentBtn = isExt
+    ? 'bg-teal-600 hover:bg-teal-700'
+    : isDigit
+      ? 'bg-indigo-600 hover:bg-indigo-700'
+      : isDlt
+        ? 'bg-amber-600 hover:bg-amber-700'
+        : 'bg-red-600 hover:bg-red-700';
 
-  const accentBorderTab = isDigit
-    ? 'border-indigo-600 text-indigo-700 bg-white'
-    : isDlt
-      ? 'border-amber-600 text-amber-700 bg-white'
-      : 'border-red-600 text-red-600 bg-white';
+  const accentBorderTab = isExt
+    ? 'border-teal-600 text-teal-700 bg-white'
+    : isDigit
+      ? 'border-indigo-600 text-indigo-700 bg-white'
+      : isDlt
+        ? 'border-amber-600 text-amber-700 bg-white'
+        : 'border-red-600 text-red-600 bg-white';
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -395,7 +494,19 @@ export default function App() {
 
       {/* 主体 */}
       <main className="flex-1 max-w-4xl w-full mx-auto px-4 py-6 space-y-6">
-        {isDigit ? (
+        {isExt ? (
+          <ExtDrawBanner
+            lotteryType={lotteryType}
+            draws={currentExtDraws}
+            selectedDraw={selectedExtDraw}
+            onSelectIssue={(issue) => {
+              setExtIssueMap((prev) => ({ ...prev, [lotteryType]: issue }));
+              setExtSummaryMap((prev) => ({ ...prev, [lotteryType]: null }));
+            }}
+            onOpenSettings={() => setSettingsOpen(true)}
+            loading={loadingExt}
+          />
+        ) : isDigit ? (
           <DigitDrawBanner
             lotteryType={lotteryType}
             draws={currentDigitDraws}
@@ -457,7 +568,19 @@ export default function App() {
           </div>
 
           <div className="p-5 sm:p-6">
-            {activeTab === 'manual' ? (
+            {isExt ? (
+              <ExtTicketBuilder
+                lotteryType={lotteryType}
+                onAddEntries={(newList) => {
+                  setExtEntriesMap((prev) => ({
+                    ...prev,
+                    [lotteryType]: [...prev[lotteryType], ...newList],
+                  }));
+                  setExtSummaryMap((prev) => ({ ...prev, [lotteryType]: null }));
+                  setCheckError('');
+                }}
+              />
+            ) : activeTab === 'manual' ? (
               isDigit ? (
                 <DigitTicketBuilder
                   lotteryType={lotteryType}
@@ -516,7 +639,10 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
-                  if (isDigit) {
+                  if (isExt) {
+                    setExtEntriesMap((prev) => ({ ...prev, [lotteryType]: [] }));
+                    setExtSummaryMap((prev) => ({ ...prev, [lotteryType]: null }));
+                  } else if (isDigit) {
                     setDigitEntriesMap((prev) => ({ ...prev, [lotteryType]: [] }));
                     setDigitSummaryMap((prev) => ({ ...prev, [lotteryType]: null }));
                   } else if (isDlt) {
@@ -536,7 +662,91 @@ export default function App() {
 
           {currentCount === 0 ? (
             <div className="py-8 text-center text-sm text-slate-400 border border-dashed border-slate-200 rounded-xl">
-              请通过上方「手动选号」或「拍照识别」添加您的{currentGameLabel}号码
+              请通过上方「手动选号」{isExt ? '' : '或「拍照识别」'}添加您的{currentGameLabel}号码
+            </div>
+          ) : isExt ? (
+            <div className="space-y-2.5">
+              {currentExtEntries.map((e, idx) => {
+                const bets = countExtTicketBets(e);
+                return (
+                  <div
+                    key={idx}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-50 border border-slate-200 px-3.5 py-2.5"
+                  >
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs font-mono">
+                      <span className="font-semibold text-slate-500 mr-1">#{idx + 1}</span>
+                      {e.lotteryType === 'kl8' && (
+                        <>
+                          <span className="px-1.5 py-0.5 rounded bg-teal-50 border border-teal-200 text-teal-700 font-semibold">
+                            选{e.pick}
+                          </span>
+                          {e.numbers.map((n) => (
+                            <span
+                              key={n}
+                              className="px-1.5 py-0.5 rounded bg-teal-600 text-white font-semibold"
+                            >
+                              {formatBall(n)}
+                            </span>
+                          ))}
+                        </>
+                      )}
+                      {e.lotteryType === 'qlc' &&
+                        e.numbers.map((n) => <Ball key={n} num={n} color="red" size="sm" />)}
+                      {e.lotteryType === 'qxc' &&
+                        e.positions.map((pos, pIdx) => (
+                          <span
+                            key={pIdx}
+                            className={`px-2 py-0.5 rounded border ${
+                              pIdx === 6
+                                ? 'bg-blue-50 text-blue-800 border-blue-200'
+                                : 'bg-teal-50 text-teal-800 border-teal-200'
+                            }`}
+                          >
+                            {pIdx + 1}:{pos.join('/')}
+                          </span>
+                        ))}
+                    </div>
+
+                    <div className="flex items-center gap-2.5 ml-auto text-xs text-slate-600">
+                      <span>{bets} 注</span>
+                      <label className="inline-flex items-center gap-1">
+                        <input
+                          type="number"
+                          min={1}
+                          max={99}
+                          value={e.multiple}
+                          onChange={(ev) => {
+                            const safeMult = Math.max(1, Math.min(99, Number(ev.target.value) || 1));
+                            setExtEntriesMap((prev) => ({
+                              ...prev,
+                              [lotteryType]: prev[lotteryType].map((item, i) =>
+                                i === idx ? { ...item, multiple: safeMult } : item,
+                              ),
+                            }));
+                            setExtSummaryMap((prev) => ({ ...prev, [lotteryType]: null }));
+                          }}
+                          className="w-12 text-center rounded border border-slate-300 bg-white py-0.5 font-semibold text-slate-800"
+                        />
+                        倍
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setExtEntriesMap((prev) => ({
+                            ...prev,
+                            [lotteryType]: prev[lotteryType].filter((_, i) => i !== idx),
+                          }));
+                          setExtSummaryMap((prev) => ({ ...prev, [lotteryType]: null }));
+                        }}
+                        className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
+                        title="删除此组"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           ) : isDigit ? (
             <div className="space-y-2.5">
@@ -808,7 +1018,9 @@ export default function App() {
         </section>
 
         {/* 中奖结果面板 */}
-        {isDigit ? (
+        {isExt ? (
+          currentExtSummary && <ExtResultPanel summary={currentExtSummary} />
+        ) : isDigit ? (
           currentDigitSummary && <DigitResultPanel summary={currentDigitSummary} />
         ) : isDlt ? (
           dltSummary && <DltResultPanel summary={dltSummary} />
@@ -834,6 +1046,9 @@ export default function App() {
           loadDigitDraws('fc3d');
           loadDigitDraws('pl3');
           loadDigitDraws('pl5');
+          loadExtDraws('kl8');
+          loadExtDraws('qlc');
+          loadExtDraws('qxc');
         }}
       />
     </div>

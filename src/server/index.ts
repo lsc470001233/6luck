@@ -1,18 +1,22 @@
 import { Hono, type Context } from 'hono';
 import { calculateDigitTicketSetPrize, DIGIT_GAME_META, validateDigitTicket } from '../shared/digits';
 import { calculateDltTicketSetPrize, validateDltTicket } from '../shared/dlt';
+import { calculateExtTicketSetPrize, EXT_GAME_META, validateExtTicket } from '../shared/ext-games';
 import { calculateTicketSetPrize, validateTicket } from '../shared/ssq';
 import type {
   DigitLotteryType,
   DigitTicketEntry,
   DltTicketEntry,
   DrawRecord,
+  ExtLotteryType,
+  ExtTicketEntry,
   LotteryType,
   TicketEntry,
 } from '../shared/types';
 import { getDigitDrawByIssue, getLatestDigitDraw, listDigitDraws } from './db/digit-draws';
 import { getDltDrawByIssue, getLatestDltDraw, listDltDraws } from './db/dlt-draws';
 import { getDrawByIssue, getLatestDraw, listDraws, upsertDraws } from './db/draws';
+import { getExtDrawByIssue, getLatestExtDraw, listExtDraws } from './db/ext-draws';
 import {
   getInternalSettings,
   getPublicSettings,
@@ -32,6 +36,7 @@ import {
 } from './services/auth';
 import { syncDigitDrawsToDb } from './services/digit-fetcher';
 import { syncDltDrawsToDb } from './services/dlt-fetcher';
+import { syncExtDrawsToDb } from './services/ext-fetcher';
 import { syncDrawsToDb } from './services/fetcher';
 import {
   recognizeDigitTicketImage,
@@ -48,7 +53,15 @@ function getAdminSecret(env: Env): string {
 }
 
 function parseLotteryType(raw: string | undefined): LotteryType {
-  if (raw === 'dlt' || raw === 'fc3d' || raw === 'pl3' || raw === 'pl5') {
+  if (
+    raw === 'dlt' ||
+    raw === 'fc3d' ||
+    raw === 'pl3' ||
+    raw === 'pl5' ||
+    raw === 'kl8' ||
+    raw === 'qlc' ||
+    raw === 'qxc'
+  ) {
     return raw;
   }
   return 'ssq';
@@ -56,6 +69,10 @@ function parseLotteryType(raw: string | undefined): LotteryType {
 
 function isDigitLottery(t: LotteryType): t is DigitLotteryType {
   return t === 'fc3d' || t === 'pl3' || t === 'pl5';
+}
+
+function isExtLottery(t: LotteryType): t is ExtLotteryType {
+  return t === 'kl8' || t === 'qlc' || t === 'qxc';
 }
 
 async function isAuthenticated(c: Context<{ Bindings: Env }>): Promise<boolean> {
@@ -86,7 +103,7 @@ app.get('/api/health', (c) => {
   return c.json({
     ok: true,
     adminConfigured: Boolean(getAdminSecret(c.env)),
-    supportedLotteries: ['ssq', 'dlt', 'fc3d', 'pl3', 'pl5'],
+    supportedLotteries: ['ssq', 'dlt', 'fc3d', 'pl3', 'pl5', 'kl8', 'qlc', 'qxc'],
     timestamp: new Date().toISOString(),
   });
 });
@@ -99,6 +116,15 @@ app.get('/api/draws', async (c) => {
   const offset = Number(c.req.query('offset') ?? 0);
   const safeLimit = Number.isFinite(limit) ? limit : 30;
   const safeOffset = Number.isFinite(offset) ? offset : 0;
+
+  if (isExtLottery(lotteryType)) {
+    if (issue) {
+      const draw = await getExtDrawByIssue(c.env.DB, lotteryType, issue);
+      if (!draw) return c.json({ error: `未找到${EXT_GAME_META[lotteryType].name}第 ${issue} 期开奖记录` }, 404);
+      return c.json({ draws: [draw], total: 1 });
+    }
+    return c.json(await listExtDraws(c.env.DB, lotteryType, safeLimit, safeOffset));
+  }
 
   if (isDigitLottery(lotteryType)) {
     if (issue) {
@@ -128,6 +154,19 @@ app.get('/api/draws', async (c) => {
 
 app.get('/api/draws/latest', async (c) => {
   const lotteryType = parseLotteryType(c.req.query('type'));
+
+  if (isExtLottery(lotteryType)) {
+    let latest = await getLatestExtDraw(c.env.DB, lotteryType);
+    if (!latest) {
+      try {
+        await syncExtDrawsToDb(c.env.DB, lotteryType, 30);
+        latest = await getLatestExtDraw(c.env.DB, lotteryType);
+      } catch {
+        // ignore
+      }
+    }
+    return c.json({ draw: latest });
+  }
 
   if (isDigitLottery(lotteryType)) {
     let latest = await getLatestDigitDraw(c.env.DB, lotteryType);
@@ -185,6 +224,24 @@ app.post('/api/check', async (c) => {
   }
 
   const lotteryType = parseLotteryType(body.lotteryType);
+
+  if (isExtLottery(lotteryType)) {
+    const extEntries = (body.entries as ExtTicketEntry[]).map((e) => ({
+      ...e,
+      lotteryType,
+    })) as ExtTicketEntry[];
+    for (let i = 0; i < extEntries.length; i++) {
+      const err = validateExtTicket(extEntries[i]);
+      if (err) return c.json({ error: `第 ${i + 1} 组号码有误：${err}` }, 400);
+    }
+    const draw = body.issue
+      ? await getExtDrawByIssue(c.env.DB, lotteryType, body.issue)
+      : await getLatestExtDraw(c.env.DB, lotteryType);
+    if (!draw) {
+      return c.json({ error: `暂无${EXT_GAME_META[lotteryType].name}开奖数据，请先同步` }, 404);
+    }
+    return c.json(calculateExtTicketSetPrize(extEntries, draw));
+  }
 
   if (isDigitLottery(lotteryType)) {
     const digitEntries = (body.entries as DigitTicketEntry[]).map((e) => ({
@@ -339,11 +396,13 @@ app.post('/api/sync', requireAdmin, async (c) => {
   const count = Number.isFinite(body.count) ? Number(body.count) : settings.syncFetchCount;
 
   try {
-    const result = isDigitLottery(lotteryType)
-      ? await syncDigitDrawsToDb(c.env.DB, lotteryType, count)
-      : lotteryType === 'dlt'
-        ? await syncDltDrawsToDb(c.env.DB, count, settings)
-        : await syncDrawsToDb(c.env.DB, count, settings);
+    const result = isExtLottery(lotteryType)
+      ? await syncExtDrawsToDb(c.env.DB, lotteryType, count)
+      : isDigitLottery(lotteryType)
+        ? await syncDigitDrawsToDb(c.env.DB, lotteryType, count)
+        : lotteryType === 'dlt'
+          ? await syncDltDrawsToDb(c.env.DB, count, settings)
+          : await syncDrawsToDb(c.env.DB, count, settings);
     return c.json(result);
   } catch (err) {
     return c.json(
@@ -460,6 +519,14 @@ export default {
               summaryParts.push(`${game}:${r.latestIssue}`);
             } catch {
               summaryParts.push(`${game}:失败`);
+            }
+          }
+          for (const extGame of ['kl8', 'qlc', 'qxc'] as ExtLotteryType[]) {
+            try {
+              const r = await syncExtDrawsToDb(env.DB, extGame, settings.syncFetchCount);
+              summaryParts.push(`${extGame}:${r.latestIssue}`);
+            } catch {
+              summaryParts.push(`${extGame}:失败`);
             }
           }
           await recordDigitAutoSyncResult(env.DB, digitSlot, summaryParts.join(' | '));

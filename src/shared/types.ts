@@ -1,5 +1,6 @@
-export type LotteryType = 'ssq' | 'dlt' | 'fc3d' | 'pl3' | 'pl5';
+export type LotteryType = 'ssq' | 'dlt' | 'fc3d' | 'pl3' | 'pl5' | 'kl8' | 'qlc' | 'qxc';
 export type DigitLotteryType = 'fc3d' | 'pl3' | 'pl5';
+export type ExtLotteryType = 'kl8' | 'qlc' | 'qxc';
 
 export interface DrawRecord {
   issue: string;
@@ -314,4 +315,83 @@ export interface DigitOcrResult {
   warnings: string[];
   engineUsed: 'workers_ai' | 'external';
   fallbackUsed: boolean;
+}
+
+// ==================== 扩展数字彩（快乐8 / 七乐彩 / 七星彩）类型 ====================
+
+export interface ExtDrawRecord {
+  lotteryType: ExtLotteryType;
+  issue: string;
+  drawDate: string;
+  /**
+   * kl8: 20 个开奖号 (1..80)
+   * qlc: 7 个基本号 (1..30)
+   * qxc: 7 位开奖号 (前6位 0..9, 第7位 0..14)
+   */
+  mainNumbers: number[];
+  /** 仅 qlc 使用：特别号 (1..30) */
+  specialNumber?: number;
+  /** 浮动奖金映射（如 qxc/qlc 的 1/2/3 等奖，kl8 的 x10z10） */
+  floatingPrizes: Record<string, number>;
+  sales: number;
+  poolMoney: number;
+  source: string;
+  updatedAt: string;
+}
+
+export interface Kl8TicketEntry {
+  lotteryType: 'kl8';
+  pick: number;              // 1..10（选一至选十）
+  numbers: number[];         // pick..20 个不重复号码 (1..80)
+  multiple: number;
+}
+
+export interface QlcTicketEntry {
+  lotteryType: 'qlc';
+  numbers: number[];         // 7..15 个不重复号码 (1..30)
+  multiple: number;
+}
+
+export interface QxcTicketEntry {
+  lotteryType: 'qxc';
+  positions: number[][];     // 7 个位置，前6位 0..9，第7位 0..14
+  multiple: number;
+}
+
+export type ExtTicketEntry = Kl8TicketEntry | QlcTicketEntry | QxcTicketEntry;
+
+export interface ExtPrizeTierSummary {
+  key: string;
+  label: string;
+  totalCount: number;
+  unitPrize: number;
+  unitTax: number;
+  grossAmount: number;
+  taxAmount: number;
+  netAmount: number;
+  isFloating: boolean;
+}
+
+export interface ExtEntryCheckResult {
+  entry: ExtTicketEntry;
+  bets: number;
+  cost: number;
+  tiers: ExtPrizeTierSummary[];
+  totalGross: number;
+  totalTax: number;
+  totalNet: number;
+  isWinner: boolean;
+}
+
+export interface ExtCheckSummary {
+  draw: ExtDrawRecord;
+  entries: ExtEntryCheckResult[];
+  aggregatedTiers: ExtPrizeTierSummary[];
+  totalBets: number;
+  totalCost: number;
+  totalGross: number;
+  totalTax: number;
+  totalNet: number;
+  isWinner: boolean;
+  floatingPrizeMissing: boolean;
 }
