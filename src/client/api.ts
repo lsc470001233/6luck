@@ -17,6 +17,8 @@ import type {
   ExtOcrResult,
   ExtTicketEntry,
   LotteryType,
+  MultiIssueCheckSummary,
+  NotifyChannelType,
   OcrPriority,
   OcrResult,
   PublicSettings,
@@ -107,6 +109,18 @@ export async function checkExtTickets(
   });
 }
 
+export async function checkMultiIssues(
+  lotteryType: LotteryType,
+  issues: string[],
+  entries: unknown[],
+): Promise<MultiIssueCheckSummary> {
+  return requestJson('/api/check-multi', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ lotteryType, issues, entries }),
+  });
+}
+
 export async function checkTickets(issue: string | undefined, entries: TicketEntry[]): Promise<CheckSummary> {
   return requestJson('/api/check', {
     method: 'POST',
@@ -170,6 +184,11 @@ export async function saveSettings(payload: {
   dltSyncTimes?: string[];
   digitSyncEnabled?: boolean;
   digitSyncTimes?: string[];
+  notifyEnabled?: boolean;
+  notifyType?: NotifyChannelType;
+  notifyTarget?: string;
+  clearNotifyTarget?: boolean;
+  notifyExtra?: string;
 }): Promise<{ settings: PublicSettings }> {
   return requestJson('/api/settings', {
     method: 'PUT',
@@ -180,6 +199,14 @@ export async function saveSettings(payload: {
 
 export async function testExternalApi(): Promise<{ ok: boolean; message: string }> {
   const res = await fetch('/api/settings/test-external', {
+    method: 'POST',
+    credentials: 'include',
+  });
+  return (await res.json()) as { ok: boolean; message: string };
+}
+
+export async function testNotifyChannel(): Promise<{ ok: boolean; message: string }> {
+  const res = await fetch('/api/settings/test-notify', {
     method: 'POST',
     credentials: 'include',
   });

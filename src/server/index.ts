@@ -23,6 +23,7 @@ import {
   recordAutoSyncResult,
   recordDigitAutoSyncResult,
   recordDltAutoSyncResult,
+  recordNotifyLastIssues,
   updateSettings,
   type UpdateSettingsInput,
 } from './db/settings';
@@ -38,6 +39,7 @@ import { syncDigitDrawsToDb } from './services/digit-fetcher';
 import { syncDltDrawsToDb } from './services/dlt-fetcher';
 import { syncExtDrawsToDb } from './services/ext-fetcher';
 import { syncDrawsToDb } from './services/fetcher';
+import { sendDrawNotification } from './services/notify';
 import {
   recognizeDigitTicketImage,
   recognizeDltTicketImage,
@@ -294,6 +296,109 @@ app.post('/api/check', async (c) => {
   return c.json(calculateTicketSetPrize(ssqEntries, draw));
 });
 
+// ==================== 公开：多期追号批量核对 ====================
+app.post('/api/check-multi', async (c) => {
+  const body = (await c.req.json().catch(() => null)) as {
+    lotteryType?: LotteryType;
+    issues?: string[];
+    entries?: unknown[];
+  } | null;
+
+  if (!body || !Array.isArray(body.entries) || body.entries.length === 0) {
+    return c.json({ error: '请至少提供一组投注号码' }, 400);
+  }
+  if (!Array.isArray(body.issues) || body.issues.length === 0) {
+    return c.json({ error: '请至少选择一个追号期号' }, 400);
+  }
+  const issues = body.issues.slice(0, 20);
+  const lotteryType = parseLotteryType(body.lotteryType);
+
+  const items: Array<{
+    issue: string;
+    drawDate: string;
+    cost: number;
+    totalGross: number;
+    totalTax: number;
+    totalNet: number;
+    isWinner: boolean;
+  }> = [];
+
+  for (const issue of issues) {
+    if (isExtLottery(lotteryType)) {
+      const draw = await getExtDrawByIssue(c.env.DB, lotteryType, issue);
+      if (!draw) continue;
+      const extEntries = (body.entries as ExtTicketEntry[]).map((e) => ({
+        ...e,
+        lotteryType,
+      })) as ExtTicketEntry[];
+      const res = calculateExtTicketSetPrize(extEntries, draw);
+      items.push({
+        issue: draw.issue,
+        drawDate: draw.drawDate,
+        cost: res.totalCost,
+        totalGross: res.totalGross,
+        totalTax: res.totalTax,
+        totalNet: res.totalNet,
+        isWinner: res.isWinner,
+      });
+    } else if (isDigitLottery(lotteryType)) {
+      const draw = await getDigitDrawByIssue(c.env.DB, lotteryType, issue);
+      if (!draw) continue;
+      const digitEntries = (body.entries as DigitTicketEntry[]).map((e) => ({
+        ...e,
+        lotteryType,
+      }));
+      const res = calculateDigitTicketSetPrize(digitEntries, draw);
+      items.push({
+        issue: draw.issue,
+        drawDate: draw.drawDate,
+        cost: res.totalCost,
+        totalGross: res.totalGross,
+        totalTax: res.totalTax,
+        totalNet: res.totalNet,
+        isWinner: res.isWinner,
+      });
+    } else if (lotteryType === 'dlt') {
+      const draw = await getDltDrawByIssue(c.env.DB, issue);
+      if (!draw) continue;
+      const res = calculateDltTicketSetPrize(body.entries as DltTicketEntry[], draw);
+      items.push({
+        issue: draw.issue,
+        drawDate: draw.drawDate,
+        cost: res.totalCost,
+        totalGross: res.totalGross,
+        totalTax: res.totalTax,
+        totalNet: res.totalNet,
+        isWinner: res.isWinner,
+      });
+    } else {
+      const draw = await getDrawByIssue(c.env.DB, issue);
+      if (!draw) continue;
+      const res = calculateTicketSetPrize(body.entries as TicketEntry[], draw);
+      items.push({
+        issue: draw.issue,
+        drawDate: draw.drawDate,
+        cost: res.totalCost,
+        totalGross: res.totalGross,
+        totalTax: res.totalTax,
+        totalNet: res.totalNet,
+        isWinner: res.isWinner,
+      });
+    }
+  }
+
+  return c.json({
+    lotteryType,
+    checkedCount: items.length,
+    winningIssuesCount: items.filter((i) => i.isWinner).length,
+    totalCost: items.reduce((s, i) => s + i.cost, 0),
+    totalGross: Math.round(items.reduce((s, i) => s + i.totalGross, 0) * 100) / 100,
+    totalTax: Math.round(items.reduce((s, i) => s + i.totalTax, 0) * 100) / 100,
+    totalNet: Math.round(items.reduce((s, i) => s + i.totalNet, 0) * 100) / 100,
+    items,
+  });
+});
+
 // ==================== 鉴权接口 ====================
 app.get('/api/auth/status', async (c) => {
   const configured = Boolean(getAdminSecret(c.env));
@@ -348,6 +453,21 @@ app.put('/api/settings', requireAdmin, async (c) => {
 app.post('/api/settings/test-external', requireAdmin, async (c) => {
   const internal = await getInternalSettings(c.env.DB, getAdminSecret(c.env));
   const result = await testExternalVisionApi(internal);
+  return c.json(result, result.ok ? 200 : 400);
+});
+
+app.post('/api/settings/test-notify', requireAdmin, async (c) => {
+  const internal = await getInternalSettings(c.env.DB, getAdminSecret(c.env));
+  const result = await sendDrawNotification(
+    {
+      enabled: internal.notifyEnabled,
+      type: internal.notifyType,
+      target: internal.notifyTarget,
+      extra: internal.notifyExtra,
+    },
+    '6luck 开奖推送测试',
+    '如果您收到此消息，说明 6luck 的开奖自动推送通道配置成功！',
+  );
   return c.json(result, result.ok ? 200 : 400);
 });
 
@@ -482,6 +602,31 @@ export default {
       (async () => {
         const settings = await getInternalSettings(env.DB, getAdminSecret(env));
         const now = new Date(controller.scheduledTime || Date.now());
+        const notifiedIssues = { ...settings.notifyLastIssues };
+        let notifiedChanged = false;
+
+        const maybePush = async (key: string, issue: string, title: string, body: string) => {
+          if (!settings.notifyEnabled || !settings.notifyTarget || !issue) return;
+          if (notifiedIssues[key] === issue) return;
+          try {
+            const res = await sendDrawNotification(
+              {
+                enabled: settings.notifyEnabled,
+                type: settings.notifyType,
+                target: settings.notifyTarget,
+                extra: settings.notifyExtra,
+              },
+              title,
+              body,
+            );
+            if (res.ok) {
+              notifiedIssues[key] = issue;
+              notifiedChanged = true;
+            }
+          } catch {
+            // ignore push errors in cron
+          }
+        };
 
         // 1) 双色球自动拉取
         const ssqSlot = findMatchingSyncSlot(
@@ -499,6 +644,15 @@ export default {
               ssqSlot,
               `成功 (${res.source}) · 更新 ${res.syncedCount} 期 · 最新 ${res.latestIssue}`,
             );
+            const latest = await getLatestDraw(env.DB);
+            if (latest) {
+              await maybePush(
+                'ssq',
+                latest.issue,
+                `双色球 第 ${latest.issue} 期开奖`,
+                `红球：${latest.redBalls.map((n) => String(n).padStart(2, '0')).join(' ')} + 蓝球：${String(latest.blueBall).padStart(2, '0')}（${latest.drawDate}）`,
+              );
+            }
           } catch (err) {
             const msg = err instanceof Error ? err.message : String(err);
             await recordAutoSyncResult(env.DB, ssqSlot, `失败: ${msg.slice(0, 160)}`);
@@ -521,13 +675,22 @@ export default {
               dltSlot,
               `成功 (${res.source}) · 更新 ${res.syncedCount} 期 · 最新 ${res.latestIssue}`,
             );
+            const latest = await getLatestDltDraw(env.DB);
+            if (latest) {
+              await maybePush(
+                'dlt',
+                latest.issue,
+                `超级大乐透 第 ${latest.issue} 期开奖`,
+                `前区：${latest.frontBalls.map((n) => String(n).padStart(2, '0')).join(' ')} + 后区：${latest.backBalls.map((n) => String(n).padStart(2, '0')).join(' ')}（${latest.drawDate}）`,
+              );
+            }
           } catch (err) {
             const msg = err instanceof Error ? err.message : String(err);
             await recordDltAutoSyncResult(env.DB, dltSlot, `失败: ${msg.slice(0, 160)}`);
           }
         }
 
-        // 3) 每日数字彩（福彩3D / 排列3 / 排列5）每天自动拉取
+        // 3) 每日数字彩（福彩3D / 排列3 / 排列5 / 快乐8 / 七乐彩 / 七星彩）
         const digitSlot = findMatchingSyncSlot(
           now,
           settings.digitSyncEnabled,
@@ -554,6 +717,10 @@ export default {
             }
           }
           await recordDigitAutoSyncResult(env.DB, digitSlot, summaryParts.join(' | '));
+        }
+
+        if (notifiedChanged) {
+          await recordNotifyLastIssues(env.DB, notifiedIssues);
         }
       })(),
     );

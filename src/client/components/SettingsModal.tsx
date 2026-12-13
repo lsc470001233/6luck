@@ -1,4 +1,5 @@
 import {
+  Bell,
   CheckCircle2,
   Clock,
   Database,
@@ -17,6 +18,7 @@ import { useEffect, useState } from 'react';
 import type {
   DltSyncSourcePriority,
   LotteryType,
+  NotifyChannelType,
   OcrPriority,
   PublicSettings,
   SyncSourcePriority,
@@ -28,6 +30,7 @@ import {
   saveSettings,
   syncDraws,
   testExternalApi,
+  testNotifyChannel,
 } from '../api';
 
 interface SettingsModalProps {
@@ -100,7 +103,7 @@ export function SettingsModal({
   onSynced,
   initialLottery = 'ssq',
 }: SettingsModalProps) {
-  const [activeTab, setActiveTab] = useState<'sync' | 'ocr'>('sync');
+  const [activeTab, setActiveTab] = useState<'sync' | 'ocr' | 'notify'>('sync');
   const [syncLotteryTab, setSyncLotteryTab] = useState<'ssq' | 'dlt' | 'digit'>(
     initialLottery === 'dlt' ? 'dlt' : initialLottery === 'ssq' ? 'ssq' : 'digit',
   );
@@ -141,6 +144,14 @@ export function SettingsModal({
   // 每日数字彩拉取设置
   const [digitSyncEnabled, setDigitSyncEnabled] = useState(true);
   const [digitSyncTimes, setDigitSyncTimes] = useState<string[]>(['21:35', '22:05']);
+
+  // 开奖推送通知设置
+  const [notifyEnabled, setNotifyEnabled] = useState(false);
+  const [notifyType, setNotifyType] = useState<NotifyChannelType>('bark');
+  const [notifyTarget, setNotifyTarget] = useState('');
+  const [clearNotifyTarget, setClearNotifyTarget] = useState(false);
+  const [notifyExtra, setNotifyExtra] = useState('');
+  const [testingNotify, setTestingNotify] = useState(false);
 
   const [newTimeInput, setNewTimeInput] = useState('21:45');
 
@@ -187,6 +198,11 @@ export function SettingsModal({
         setDltSyncTimes(s.dltSyncTimes);
         setDigitSyncEnabled(s.digitSyncEnabled);
         setDigitSyncTimes(s.digitSyncTimes);
+        setNotifyEnabled(s.notifyEnabled);
+        setNotifyType(s.notifyType);
+        setNotifyTarget('');
+        setClearNotifyTarget(false);
+        setNotifyExtra(s.notifyExtra);
       })
       .catch((err) => {
         setFeedback({ type: 'err', text: err instanceof Error ? err.message : '加载设置失败' });
@@ -279,10 +295,17 @@ export function SettingsModal({
         dltSyncTimes,
         digitSyncEnabled,
         digitSyncTimes,
+        notifyEnabled,
+        notifyType,
+        notifyTarget: notifyTarget.trim() || undefined,
+        clearNotifyTarget,
+        notifyExtra,
       });
       setSettings(updated);
       setExternalApiKey('');
       setClearKey(false);
+      setNotifyTarget('');
+      setClearNotifyTarget(false);
       setFeedback({ type: 'ok', text: '全部配置已保存到 Cloudflare D1 数据库（多设备共享生效）' });
     } catch (err) {
       setFeedback({ type: 'err', text: err instanceof Error ? err.message : '保存失败' });
@@ -301,6 +324,19 @@ export function SettingsModal({
       setFeedback({ type: 'err', text: err instanceof Error ? err.message : '连通性测试失败' });
     } finally {
       setTesting(false);
+    }
+  };
+
+  const handleTestNotify = async () => {
+    setFeedback(null);
+    setTestingNotify(true);
+    try {
+      const res = await testNotifyChannel();
+      setFeedback({ type: res.ok ? 'ok' : 'err', text: res.message });
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : '测试推送失败' });
+    } finally {
+      setTestingNotify(false);
     }
   };
 
@@ -395,6 +431,18 @@ export function SettingsModal({
             >
               <Sparkles className="w-4 h-4" />
               识图（OCR）双引擎
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('notify')}
+              className={`py-2.5 px-4 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 border-b-2 transition cursor-pointer ${
+                activeTab === 'notify'
+                  ? 'border-red-600 text-red-600'
+                  : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <Bell className="w-4 h-4" />
+              开奖推送通知
             </button>
           </div>
         )}
@@ -816,6 +864,108 @@ export function SettingsModal({
                 </div>
               </div>
             </>
+          ) : activeTab === 'notify' ? (
+            <div className="rounded-xl border border-slate-200 p-4 space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h4 className="text-sm font-semibold text-slate-800">开奖自动推送通知</h4>
+                  <p className="text-xs text-slate-500">
+                    定时同步到最新一期双色球或大乐透开奖后，自动推送号码到你的手机（同一期号仅推一次）
+                  </p>
+                </div>
+                <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer shrink-0">
+                  <input
+                    type="checkbox"
+                    checked={notifyEnabled}
+                    onChange={(e) => setNotifyEnabled(e.target.checked)}
+                    className="w-4 h-4 accent-red-600"
+                  />
+                  启用推送
+                </label>
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs text-slate-600">推送通道</label>
+                <select
+                  value={notifyType}
+                  onChange={(e) => setNotifyType(e.target.value as NotifyChannelType)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                >
+                  <option value="bark">Bark（iOS 极简推送）</option>
+                  <option value="telegram">Telegram Bot</option>
+                  <option value="webhook">通用 Webhook（企业微信 / 钉钉 / 飞书 / Server酱 / n8n）</option>
+                </select>
+              </div>
+
+              <div className="space-y-1">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs text-slate-600">
+                    {notifyType === 'telegram' ? 'Bot Token' : '推送 Webhook / Bark URL'}
+                    {settings?.hasNotifyTarget && !clearNotifyTarget && (
+                      <span className="ml-2 text-emerald-600">
+                        （已加密保存：{settings.notifyTargetMasked}）
+                      </span>
+                    )}
+                  </label>
+                  {settings?.hasNotifyTarget && (
+                    <button
+                      type="button"
+                      onClick={() => setClearNotifyTarget((v) => !v)}
+                      className="text-xs text-red-600 hover:underline cursor-pointer"
+                    >
+                      {clearNotifyTarget ? '取消清除' : '清除已保存地址'}
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="password"
+                  value={notifyTarget}
+                  onChange={(e) => {
+                    setNotifyTarget(e.target.value);
+                    setClearNotifyTarget(false);
+                  }}
+                  placeholder={
+                    settings?.hasNotifyTarget
+                      ? '留空则保持当前已保存的地址/Token 不变'
+                      : notifyType === 'bark'
+                        ? '例如：https://api.day.app/你的Key'
+                        : notifyType === 'telegram'
+                          ? '例如：123456789:ABCdef...'
+                          : '例如：https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...'
+                  }
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+
+              {notifyType === 'telegram' && (
+                <div className="space-y-1">
+                  <label className="text-xs text-slate-600">Telegram Chat ID</label>
+                  <input
+                    type="text"
+                    value={notifyExtra}
+                    onChange={(e) => setNotifyExtra(e.target.value)}
+                    placeholder="例如：123456789 或 -100xxxxxxxx"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono"
+                  />
+                </div>
+              )}
+
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  disabled={testingNotify}
+                  onClick={handleTestNotify}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+                >
+                  {testingNotify ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <TestTube2 className="w-3.5 h-3.5" />
+                  )}
+                  发送测试推送（需先点下方保存）
+                </button>
+              </div>
+            </div>
           ) : (
             <>
               <div className="space-y-2.5">

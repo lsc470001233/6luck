@@ -5,9 +5,11 @@ import {
   Check,
   Grid2x2,
   Loader2,
+  PlusCircle,
   Settings,
   ShieldCheck,
   Trash2,
+  Wallet,
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { countDigitTicketBets, DIGIT_GAME_META, getDigitModeLabel } from '../shared/digits';
@@ -32,6 +34,7 @@ import type {
   ExtOcrResult,
   ExtTicketEntry,
   LotteryType,
+  MultiIssueCheckSummary,
   OcrResult,
   TicketEntry,
 } from '../shared/types';
@@ -39,6 +42,7 @@ import {
   checkDigitTickets,
   checkDltTickets,
   checkExtTickets,
+  checkMultiIssues,
   checkTickets,
   fetchDigitDraws,
   fetchDltDraws,
@@ -63,12 +67,15 @@ import { ExtDrawBanner } from './components/ExtDrawBanner';
 import { ExtResultPanel } from './components/ExtResultPanel';
 import { ExtTicketBuilder } from './components/ExtTicketBuilder';
 import { GuideSection } from './components/GuideSection';
+import { LedgerModal } from './components/LedgerModal';
 import { LegalModal, type LegalDocType } from './components/LegalModal';
+import { MultiIssueResultPanel } from './components/MultiIssueResultPanel';
 import { OcrUploader } from './components/OcrUploader';
 import { ResultPanel } from './components/ResultPanel';
 import { SettingsModal } from './components/SettingsModal';
 import { StatsAndHistoryPanel } from './components/StatsAndHistoryPanel';
 import { TicketBuilder } from './components/TicketBuilder';
+import { addLedgerEntry } from './lib/ledger';
 import { loadWatchlist, saveWatchlist } from './lib/watchlist';
 
 const LOTTERY_TABS: Array<{ id: LotteryType; label: string; activeClass: string }> = [
@@ -106,6 +113,8 @@ export default function App() {
     setLotteryType(next);
     setCheckError('');
     setWatchlistNotice('');
+    setMultiSummary(null);
+    setLedgerRecorded(false);
     const targetPath = `/${next}`;
     if (window.location.pathname !== targetPath) {
       window.history.pushState(null, '', targetPath);
@@ -195,8 +204,12 @@ export default function App() {
   const [adminConfigured, setAdminConfigured] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [ledgerOpen, setLedgerOpen] = useState(false);
   const [legalDoc, setLegalDoc] = useState<LegalDocType>(null);
   const [activeTab, setActiveTab] = useState<'manual' | 'ocr'>('manual');
+  const [chaseCount, setChaseCount] = useState<1 | 5 | 10>(1);
+  const [multiSummary, setMultiSummary] = useState<MultiIssueCheckSummary | null>(null);
+  const [ledgerRecorded, setLedgerRecorded] = useState(false);
   const [checking, setChecking] = useState(false);
   const [checkError, setCheckError] = useState('');
 
@@ -434,34 +447,48 @@ export default function App() {
 
   const handleCheck = async () => {
     setCheckError('');
+    setLedgerRecorded(false);
     setChecking(true);
     try {
+      const currentEntries: unknown[] = isExt
+        ? currentExtEntries
+        : isDigit
+          ? currentDigitEntries
+          : isDlt
+            ? dltEntries
+            : ssqEntries;
+
+      if (currentEntries.length === 0) {
+        setCheckError(`请先添加至少一组${currentGameLabel}号码或拍照识别`);
+        return;
+      }
+
+      if (chaseCount > 1) {
+        const allIssues = isExt
+          ? currentExtDraws.map((d) => d.issue)
+          : isDigit
+            ? currentDigitDraws.map((d) => d.issue)
+            : isDlt
+              ? dltDraws.map((d) => d.issue)
+              : ssqDraws.map((d) => d.issue);
+        const startIdx = currentIssue ? Math.max(0, allIssues.indexOf(currentIssue)) : 0;
+        const targetIssues = allIssues.slice(startIdx, startIdx + chaseCount);
+        const res = await checkMultiIssues(lotteryType, targetIssues, currentEntries);
+        setMultiSummary(res);
+        return;
+      }
+
+      setMultiSummary(null);
       if (isExt) {
-        if (currentExtEntries.length === 0) {
-          setCheckError(`请先添加至少一组${EXT_GAME_META[lotteryType].name}号码`);
-          return;
-        }
         const res = await checkExtTickets(lotteryType, selectedExtDraw?.issue, currentExtEntries);
         setExtSummaryMap((prev) => ({ ...prev, [lotteryType]: res }));
       } else if (isDigit) {
-        if (currentDigitEntries.length === 0) {
-          setCheckError(`请先添加至少一组${DIGIT_GAME_META[lotteryType].name}号码`);
-          return;
-        }
         const res = await checkDigitTickets(lotteryType, selectedDigitDraw?.issue, currentDigitEntries);
         setDigitSummaryMap((prev) => ({ ...prev, [lotteryType]: res }));
       } else if (isDlt) {
-        if (dltEntries.length === 0) {
-          setCheckError('请先添加至少一组大乐透号码或拍照识别');
-          return;
-        }
         const res = await checkDltTickets(selectedDltDraw?.issue, dltEntries);
         setDltSummary(res);
       } else {
-        if (ssqEntries.length === 0) {
-          setCheckError('请先添加至少一组双色球号码或拍照识别');
-          return;
-        }
         const res = await checkTickets(selectedSsqDraw?.issue, ssqEntries);
         setSsqSummary(res);
       }
@@ -564,18 +591,28 @@ export default function App() {
             ))}
           </nav>
 
-          <button
-            type="button"
-            onClick={() => setSettingsOpen(true)}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[13px] font-semibold border motion-snappy shrink-0 cursor-pointer ${
-              authenticated
-                ? 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100'
-                : 'bg-white border-[#D4DAE3] text-[#111827] hover:bg-[#F6F7F9]'
-            }`}
-          >
-            {authenticated ? <ShieldCheck className="w-4 h-4" /> : <Settings className="w-4 h-4" />}
-            <span className="hidden sm:inline">{authenticated ? '管理设置' : '设置'}</span>
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setLedgerOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[13px] font-semibold border border-[#D4DAE3] bg-white text-[#111827] hover:bg-[#F6F7F9] motion-snappy cursor-pointer"
+            >
+              <Wallet className="w-4 h-4" />
+              <span className="hidden sm:inline">账本</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[13px] font-semibold border motion-snappy cursor-pointer ${
+                authenticated
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100'
+                  : 'bg-white border-[#D4DAE3] text-[#111827] hover:bg-[#F6F7F9]'
+              }`}
+            >
+              {authenticated ? <ShieldCheck className="w-4 h-4" /> : <Settings className="w-4 h-4" />}
+              <span className="hidden sm:inline">{authenticated ? '管理设置' : '设置'}</span>
+            </button>
+          </div>
         </div>
       </header>
 
@@ -719,14 +756,73 @@ export default function App() {
             </section>
 
             {/* 中奖结果面板紧贴工作台下方 */}
-            {isExt ? (
-              currentExtSummary && <ExtResultPanel summary={currentExtSummary} />
-            ) : isDigit ? (
-              currentDigitSummary && <DigitResultPanel summary={currentDigitSummary} />
-            ) : isDlt ? (
-              dltSummary && <DltResultPanel summary={dltSummary} />
+            {multiSummary ? (
+              <div className="space-y-3">
+                <MultiIssueResultPanel summary={multiSummary} gameLabel={currentGameLabel} />
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={ledgerRecorded}
+                    onClick={() => {
+                      addLedgerEntry({
+                        lotteryType,
+                        lotteryLabel: currentGameLabel,
+                        issueLabel: `追号 ${multiSummary.checkedCount} 期（${multiSummary.items[multiSummary.items.length - 1]?.issue ?? ''}–${multiSummary.items[0]?.issue ?? ''}）`,
+                        cost: multiSummary.totalCost,
+                        netPrize: multiSummary.totalNet,
+                      });
+                      setLedgerRecorded(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-[#D4DAE3] bg-white text-[13px] font-semibold text-[#111827] hover:bg-[#FAFBFC] disabled:opacity-50 cursor-pointer"
+                  >
+                    <PlusCircle className="w-4 h-4" />
+                    {ledgerRecorded ? '已记入购彩账本' : '将本次追号结果记入账本'}
+                  </button>
+                </div>
+              </div>
             ) : (
-              ssqSummary && <ResultPanel summary={ssqSummary} />
+              (() => {
+                const activeSingle = isExt
+                  ? currentExtSummary
+                  : isDigit
+                    ? currentDigitSummary
+                    : isDlt
+                      ? dltSummary
+                      : ssqSummary;
+                if (!activeSingle) return null;
+                return (
+                  <div className="space-y-3">
+                    {isExt && currentExtSummary && <ExtResultPanel summary={currentExtSummary} />}
+                    {isDigit && currentDigitSummary && (
+                      <DigitResultPanel summary={currentDigitSummary} />
+                    )}
+                    {isDlt && dltSummary && <DltResultPanel summary={dltSummary} />}
+                    {!isExt && !isDigit && !isDlt && ssqSummary && (
+                      <ResultPanel summary={ssqSummary} />
+                    )}
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        disabled={ledgerRecorded}
+                        onClick={() => {
+                          addLedgerEntry({
+                            lotteryType,
+                            lotteryLabel: currentGameLabel,
+                            issueLabel: `第 ${activeSingle.draw.issue} 期`,
+                            cost: activeSingle.totalCost,
+                            netPrize: activeSingle.totalNet,
+                          });
+                          setLedgerRecorded(true);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-[#D4DAE3] bg-white text-[13px] font-semibold text-[#111827] hover:bg-[#FAFBFC] disabled:opacity-50 cursor-pointer"
+                      >
+                        <PlusCircle className="w-4 h-4" />
+                        {ledgerRecorded ? '已记入购彩账本' : '将本次结果记入账本'}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()
             )}
           </div>
 
@@ -1092,12 +1188,31 @@ export default function App() {
             </div>
 
             <div className="p-5 border-t border-[#E2E6ED] bg-[#FAFBFC] space-y-3.5">
+              {/* 单期 / 多期追号模式切换 */}
+              <div className="grid grid-cols-3 rounded-xl bg-[#EEF1F5] p-1 text-[13px] font-semibold">
+                {([1, 5, 10] as const).map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    onClick={() => {
+                      setChaseCount(n);
+                      setMultiSummary(null);
+                    }}
+                    className={`py-1.5 rounded-lg motion-snappy cursor-pointer ${
+                      chaseCount === n ? 'bg-white text-[#111827] shadow-sm' : 'text-[#4B5563]'
+                    }`}
+                  >
+                    {n === 1 ? '核对单期' : `追号近${n}期`}
+                  </button>
+                ))}
+              </div>
+
               <div className="flex items-baseline justify-between text-[14px]">
                 <span className="text-[#4B5563]">
-                  合计 {currentCount} 组 · {totalPendingBets} 注
+                  合计 {currentCount} 组 · {totalPendingBets} 注{chaseCount > 1 ? ` × ${chaseCount} 期` : ''}
                 </span>
                 <span className="text-lg font-bold text-[#111827] tabular-nums">
-                  ¥{totalPendingCost.toLocaleString('zh-CN')}
+                  ¥{(totalPendingCost * chaseCount).toLocaleString('zh-CN')}
                 </span>
               </div>
 
@@ -1114,7 +1229,9 @@ export default function App() {
                 className={`w-full py-3 rounded-xl text-white font-semibold text-[15px] disabled:opacity-45 motion-snappy flex items-center justify-center gap-2 shadow-sm cursor-pointer ${accentBtn}`}
               >
                 {checking ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
-                核对第 {currentIssue || '—'} 期中奖结果
+                {chaseCount === 1
+                  ? `核对第 ${currentIssue || '—'} 期中奖结果`
+                  : `批量核对近 ${chaseCount} 期追号`}
               </button>
             </div>
           </aside>
@@ -1182,6 +1299,7 @@ export default function App() {
       </footer>
 
       <LegalModal doc={legalDoc} onClose={() => setLegalDoc(null)} />
+      <LedgerModal open={ledgerOpen} onClose={() => setLedgerOpen(false)} />
 
       <SettingsModal
         open={settingsOpen}

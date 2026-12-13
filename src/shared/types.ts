@@ -109,6 +109,8 @@ export type DltSyncSourcePriority =
   | '500_only'
   | 'custom_only';
 
+export type NotifyChannelType = 'bark' | 'telegram' | 'webhook';
+
 export interface PublicSettings {
   ocrPriority: OcrPriority;
   workersAiModel: string;
@@ -139,6 +141,11 @@ export interface PublicSettings {
   digitSyncTimes: string[];
   digitLastAutoSyncAt: string;
   digitLastAutoSyncStatus: string;
+  notifyEnabled: boolean;
+  notifyType: NotifyChannelType;
+  hasNotifyTarget: boolean;
+  notifyTargetMasked: string;
+  notifyExtra: string;
   updatedAt: string;
 }
 
@@ -403,4 +410,25 @@ export interface ExtOcrResult {
   warnings: string[];
   engineUsed: 'workers_ai' | 'external';
   fallbackUsed: boolean;
+}
+
+export interface MultiIssueItemSummary {
+  issue: string;
+  drawDate: string;
+  cost: number;
+  totalGross: number;
+  totalTax: number;
+  totalNet: number;
+  isWinner: boolean;
+}
+
+export interface MultiIssueCheckSummary {
+  lotteryType: LotteryType;
+  checkedCount: number;
+  winningIssuesCount: number;
+  totalCost: number;
+  totalGross: number;
+  totalTax: number;
+  totalNet: number;
+  items: MultiIssueItemSummary[];
 }

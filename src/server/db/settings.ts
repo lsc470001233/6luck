@@ -1,5 +1,6 @@
 import type {
   DltSyncSourcePriority,
+  NotifyChannelType,
   OcrPriority,
   PublicSettings,
   SyncSourcePriority,
@@ -54,6 +55,11 @@ export interface InternalSettings {
   digitLastAutoSyncSlot: string;
   digitLastAutoSyncAt: string;
   digitLastAutoSyncStatus: string;
+  notifyEnabled: boolean;
+  notifyType: NotifyChannelType;
+  notifyTarget: string;
+  notifyExtra: string;
+  notifyLastIssues: Record<string, string>;
   updatedAt: string;
 }
 
@@ -90,6 +96,11 @@ interface SettingsRow {
   digit_last_auto_sync_slot?: string;
   digit_last_auto_sync_at?: string;
   digit_last_auto_sync_status?: string;
+  notify_enabled?: number;
+  notify_type?: string;
+  notify_target_enc?: string;
+  notify_extra?: string;
+  notify_last_issues_json?: string;
   updated_at: string;
 }
 
@@ -117,6 +128,15 @@ const VALID_DLT_SYNC_PRIORITIES: DltSyncSourcePriority[] = [
   '500_only',
   'custom_only',
 ];
+
+const VALID_NOTIFY_TYPES: NotifyChannelType[] = ['bark', 'telegram', 'webhook'];
+
+function sanitizeNotifyType(value: string | undefined): NotifyChannelType {
+  if (value && VALID_NOTIFY_TYPES.includes(value as NotifyChannelType)) {
+    return value as NotifyChannelType;
+  }
+  return 'bark';
+}
 
 function sanitizeOcrPriority(value: string | undefined): OcrPriority {
   if (value && VALID_OCR_PRIORITIES.includes(value as OcrPriority)) {
@@ -211,6 +231,11 @@ export async function getInternalSettings(
       digitLastAutoSyncSlot: '',
       digitLastAutoSyncAt: '',
       digitLastAutoSyncStatus: '',
+      notifyEnabled: false,
+      notifyType: 'bark',
+      notifyTarget: '',
+      notifyExtra: '',
+      notifyLastIssues: {},
       updatedAt: '',
     };
   }
@@ -219,6 +244,16 @@ export async function getInternalSettings(
     row.external_api_key_enc && adminSecret
       ? await decryptSecret(row.external_api_key_enc, adminSecret)
       : '';
+  const decryptedNotifyTarget =
+    row.notify_target_enc && adminSecret
+      ? await decryptSecret(row.notify_target_enc, adminSecret)
+      : '';
+  let notifyLastIssues: Record<string, string> = {};
+  try {
+    notifyLastIssues = JSON.parse(row.notify_last_issues_json || '{}') as Record<string, string>;
+  } catch {
+    notifyLastIssues = {};
+  }
 
   const fetchCount = Number(row.sync_fetch_count ?? 10);
 
@@ -254,6 +289,11 @@ export async function getInternalSettings(
     digitLastAutoSyncSlot: row.digit_last_auto_sync_slot || '',
     digitLastAutoSyncAt: row.digit_last_auto_sync_at || '',
     digitLastAutoSyncStatus: row.digit_last_auto_sync_status || '',
+    notifyEnabled: Boolean(row.notify_enabled),
+    notifyType: sanitizeNotifyType(row.notify_type),
+    notifyTarget: decryptedNotifyTarget,
+    notifyExtra: row.notify_extra || '',
+    notifyLastIssues,
     updatedAt: row.updated_at || '',
   };
 }
@@ -293,6 +333,11 @@ export async function getPublicSettings(
     digitSyncTimes: s.digitSyncTimes,
     digitLastAutoSyncAt: s.digitLastAutoSyncAt,
     digitLastAutoSyncStatus: s.digitLastAutoSyncStatus,
+    notifyEnabled: s.notifyEnabled,
+    notifyType: s.notifyType,
+    hasNotifyTarget: Boolean(s.notifyTarget),
+    notifyTargetMasked: maskApiKey(s.notifyTarget),
+    notifyExtra: s.notifyExtra,
     updatedAt: s.updatedAt,
   };
 }
@@ -321,6 +366,11 @@ export interface UpdateSettingsInput {
   dltSyncTimes?: string[];
   digitSyncEnabled?: boolean;
   digitSyncTimes?: string[];
+  notifyEnabled?: boolean;
+  notifyType?: NotifyChannelType;
+  notifyTarget?: string;
+  clearNotifyTarget?: boolean;
+  notifyExtra?: string;
 }
 
 export async function updateSettings(
@@ -364,7 +414,19 @@ export async function updateSettings(
   const digitSyncEnabled = typeof input.digitSyncEnabled === 'boolean' ? input.digitSyncEnabled : current.digitSyncEnabled;
   const digitSyncTimes = input.digitSyncTimes !== undefined ? sanitizeSyncTimes(input.digitSyncTimes, DEFAULT_DIGIT_SYNC_TIMES) : current.digitSyncTimes;
 
+  const notifyEnabled = typeof input.notifyEnabled === 'boolean' ? input.notifyEnabled : current.notifyEnabled;
+  const notifyType = sanitizeNotifyType(input.notifyType ?? current.notifyType);
+  const notifyExtra = (input.notifyExtra ?? current.notifyExtra).trim();
+  let finalNotifyTarget = current.notifyTarget;
+  if (input.clearNotifyTarget) {
+    finalNotifyTarget = '';
+  } else if (typeof input.notifyTarget === 'string' && input.notifyTarget.trim() !== '') {
+    finalNotifyTarget = input.notifyTarget.trim();
+  }
+
   const encryptedKey = finalKey && adminSecret ? await encryptSecret(finalKey, adminSecret) : '';
+  const encryptedNotifyTarget =
+    finalNotifyTarget && adminSecret ? await encryptSecret(finalNotifyTarget, adminSecret) : '';
   const updatedAt = new Date().toISOString();
 
   await db
@@ -380,8 +442,9 @@ export async function updateSettings(
         dlt_last_auto_sync_slot, dlt_last_auto_sync_at, dlt_last_auto_sync_status,
         digit_sync_enabled, digit_sync_times,
         digit_last_auto_sync_slot, digit_last_auto_sync_at, digit_last_auto_sync_status,
+        notify_enabled, notify_type, notify_target_enc, notify_extra, notify_last_issues_json,
         updated_at
-      ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         ocr_priority = excluded.ocr_priority,
         workers_ai_model = excluded.workers_ai_model,
@@ -405,6 +468,10 @@ export async function updateSettings(
         dlt_sync_times = excluded.dlt_sync_times,
         digit_sync_enabled = excluded.digit_sync_enabled,
         digit_sync_times = excluded.digit_sync_times,
+        notify_enabled = excluded.notify_enabled,
+        notify_type = excluded.notify_type,
+        notify_target_enc = excluded.notify_target_enc,
+        notify_extra = excluded.notify_extra,
         updated_at = excluded.updated_at`,
     )
     .bind(
@@ -439,6 +506,11 @@ export async function updateSettings(
       current.digitLastAutoSyncSlot,
       current.digitLastAutoSyncAt,
       current.digitLastAutoSyncStatus,
+      notifyEnabled ? 1 : 0,
+      notifyType,
+      encryptedNotifyTarget,
+      notifyExtra,
+      JSON.stringify(current.notifyLastIssues),
       updatedAt,
     )
     .run();
@@ -473,6 +545,11 @@ export async function updateSettings(
     digitSyncTimes,
     digitLastAutoSyncAt: current.digitLastAutoSyncAt,
     digitLastAutoSyncStatus: current.digitLastAutoSyncStatus,
+    notifyEnabled,
+    notifyType,
+    hasNotifyTarget: Boolean(finalNotifyTarget),
+    notifyTargetMasked: maskApiKey(finalNotifyTarget),
+    notifyExtra,
     updatedAt,
   };
 }
@@ -531,5 +608,21 @@ export async function recordDigitAutoSyncResult(
          digit_last_auto_sync_status = excluded.digit_last_auto_sync_status`,
     )
     .bind(slotKey, now, status, now)
+    .run();
+}
+
+export async function recordNotifyLastIssues(
+  db: D1Database,
+  lastIssues: Record<string, string>,
+): Promise<void> {
+  const now = new Date().toISOString();
+  await db
+    .prepare(
+      `INSERT INTO app_settings (id, notify_last_issues_json, updated_at)
+       VALUES (1, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         notify_last_issues_json = excluded.notify_last_issues_json`,
+    )
+    .bind(JSON.stringify(lastIssues), now)
     .run();
 }
