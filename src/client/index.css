@@ -1,7 +1,65 @@
 @import "tailwindcss";
 
+:root {
+  --surface-page: #f6f7f9;
+  --surface-sheet: #ffffff;
+  --surface-subtle: #eef1f5;
+  --ink-primary: #111827;
+  --ink-secondary: #4b5563;
+  --border-hairline: #e2e6ed;
+  --ease-snappy: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 @layer base {
   body {
-    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
+    font-family: "Plus Jakarta Sans", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    background-color: var(--surface-page);
+    color: var(--ink-primary);
+    font-size: 0.9375rem;
+    line-height: 1.55;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* 实体摇奖球质感 */
+.lottery-sphere-red {
+  background: radial-gradient(circle at 32% 28%, #ff6b6b 0%, #dc2626 48%, #991b1b 100%);
+  box-shadow: 0 4px 10px -2px rgba(220, 38, 38, 0.35), inset 0 1px 2px rgba(255, 255, 255, 0.45);
+}
+
+.lottery-sphere-blue {
+  background: radial-gradient(circle at 32% 28%, #60a5fa 0%, #2563eb 50%, #1e40af 100%);
+  box-shadow: 0 4px 10px -2px rgba(37, 99, 235, 0.35), inset 0 1px 2px rgba(255, 255, 255, 0.45);
+}
+
+.lottery-sphere-amber {
+  background: radial-gradient(circle at 32% 28%, #fbbf24 0%, #d97706 52%, #92400e 100%);
+  box-shadow: 0 4px 10px -2px rgba(217, 119, 6, 0.35), inset 0 1px 2px rgba(255, 255, 255, 0.45);
+}
+
+.lottery-sphere-indigo {
+  background: radial-gradient(circle at 32% 28%, #818cf8 0%, #4f46e5 52%, #312e81 100%);
+  box-shadow: 0 4px 10px -2px rgba(79, 70, 229, 0.32), inset 0 1px 2px rgba(255, 255, 255, 0.45);
+}
+
+.lottery-sphere-teal {
+  background: radial-gradient(circle at 32% 28%, #2dd4bf 0%, #0d9488 52%, #115e59 100%);
+  box-shadow: 0 4px 10px -2px rgba(13, 148, 136, 0.32), inset 0 1px 2px rgba(255, 255, 255, 0.45);
+}
+
+/* 细微动效与无障碍降级 */
+.motion-snappy {
+  transition-property: transform, background-color, border-color, color, box-shadow, opacity;
+  transition-duration: 180ms;
+  transition-timing-function: var(--ease-snappy);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .motion-snappy,
+  * {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

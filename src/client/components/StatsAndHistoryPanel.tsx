@@ -119,43 +119,43 @@ export function StatsAndHistoryPanel({
   const fmt = (n: number, pad: boolean) => (pad ? formatBall(n) : String(n));
 
   return (
-    <section className="rounded-2xl bg-white border border-slate-200 shadow-sm overflow-hidden">
-      <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 border-b border-slate-200 bg-slate-50/70">
-        <div className="inline-flex rounded-xl bg-white border border-slate-200 p-0.5 text-xs font-semibold">
+    <section className="rounded-2xl bg-white border border-[#E2E6ED] overflow-hidden">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-4 border-b border-[#E2E6ED] bg-[#FAFBFC]">
+        <div className="inline-flex rounded-xl bg-[#EEF1F5] p-1 text-[13px] font-semibold">
           <button
             type="button"
             onClick={() => setSubTab('stats')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition cursor-pointer ${
-              subTab === 'stats' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:text-slate-900'
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg motion-snappy cursor-pointer ${
+              subTab === 'stats' ? 'bg-white text-[#111827] shadow-sm' : 'text-[#4B5563] hover:text-[#111827]'
             }`}
           >
-            <BarChart3 className="w-3.5 h-3.5" />
+            <BarChart3 className="w-4 h-4" />
             冷热号与遗漏统计
           </button>
           <button
             type="button"
             onClick={() => setSubTab('history')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition cursor-pointer ${
-              subTab === 'history' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:text-slate-900'
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg motion-snappy cursor-pointer ${
+              subTab === 'history' ? 'bg-white text-[#111827] shadow-sm' : 'text-[#4B5563] hover:text-[#111827]'
             }`}
           >
-            <History className="w-3.5 h-3.5" />
+            <History className="w-4 h-4" />
             历期开奖归档（{totalAvailable} 期）
           </button>
         </div>
 
         {subTab === 'stats' && (
-          <div className="inline-flex items-center gap-1 text-xs">
-            <span className="text-slate-500">统计样本：</span>
+          <div className="inline-flex items-center gap-1.5 text-[13px]">
+            <span className="text-[#4B5563]">统计样本</span>
             {([30, 60] as const).map((sz) => (
               <button
                 key={sz}
                 type="button"
                 onClick={() => setSampleSize(sz)}
-                className={`px-2 py-1 rounded-md font-medium cursor-pointer ${
+                className={`px-2.5 py-1 rounded-lg font-medium motion-snappy cursor-pointer ${
                   sampleSize === sz
-                    ? 'bg-slate-800 text-white'
-                    : 'bg-white border border-slate-200 text-slate-600'
+                    ? 'bg-[#111827] text-white'
+                    : 'bg-white border border-[#D4DAE3] text-[#4B5563] hover:text-[#111827]'
                 }`}
               >
                 近 {Math.min(sz, totalAvailable)} 期
@@ -165,51 +165,49 @@ export function StatsAndHistoryPanel({
         )}
       </div>
 
-      <div className="p-5 sm:p-6">
+      <div className="p-6">
         {subTab === 'stats' ? (
-          <div className="space-y-5">
+          <div className="space-y-6">
             {[primaryStats, ...(primaryStats.secondary ? [primaryStats.secondary] : [])].map(
               (zone) => (
                 <div key={zone.label} className="space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="text-sm font-semibold text-slate-800">
-                      {zone.label}（近 {zone.stats.totalDraws} 期）
-                    </h3>
-                  </div>
+                  <h3 className="text-[15px] font-bold text-[#111827]">
+                    {zone.label}（近 {zone.stats.totalDraws} 期）
+                  </h3>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div className="rounded-xl bg-rose-50/60 border border-rose-100 p-3.5">
-                      <div className="inline-flex items-center gap-1 text-xs font-semibold text-rose-700 mb-2">
-                        <Flame className="w-3.5 h-3.5" />
+                  <div className="grid grid-cols-1 md:grid-cols-2 border border-[#E2E6ED] rounded-xl overflow-hidden divide-y md:divide-y-0 md:divide-x divide-[#E2E6ED]">
+                    <div className="p-4 bg-[#FAFBFC]">
+                      <div className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#C81E1E] mb-3">
+                        <Flame className="w-4 h-4" />
                         热号 Top 5（出现最多）
                       </div>
                       <div className="flex flex-wrap gap-2">
                         {zone.stats.hot.map((item) => (
                           <div
                             key={item.num}
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-rose-200 text-xs tabular-nums"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-[#E2E6ED] text-[13px] tabular-nums"
                           >
-                            <span className="font-bold text-rose-600">{fmt(item.num, zone.pad)}</span>
-                            <span className="text-slate-500">{item.count}次</span>
+                            <span className="font-bold text-[#C81E1E]">{fmt(item.num, zone.pad)}</span>
+                            <span className="text-[#4B5563]">{item.count} 次</span>
                           </div>
                         ))}
                       </div>
                     </div>
 
-                    <div className="rounded-xl bg-sky-50/60 border border-sky-100 p-3.5">
-                      <div className="inline-flex items-center gap-1 text-xs font-semibold text-sky-700 mb-2">
-                        <Snowflake className="w-3.5 h-3.5" />
+                    <div className="p-4 bg-[#FAFBFC]">
+                      <div className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#1D4ED8] mb-3">
+                        <Snowflake className="w-4 h-4" />
                         冷号 Top 5（出现最少 / 遗漏最长）
                       </div>
                       <div className="flex flex-wrap gap-2">
                         {zone.stats.cold.map((item) => (
                           <div
                             key={item.num}
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-sky-200 text-xs tabular-nums"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-[#E2E6ED] text-[13px] tabular-nums"
                           >
-                            <span className="font-bold text-sky-700">{fmt(item.num, zone.pad)}</span>
-                            <span className="text-slate-500">
-                              {item.count}次 · 遗漏{item.omission}期
+                            <span className="font-bold text-[#1D4ED8]">{fmt(item.num, zone.pad)}</span>
+                            <span className="text-[#4B5563]">
+                              {item.count} 次 · 遗漏 {item.omission} 期
                             </span>
                           </div>
                         ))}
@@ -220,8 +218,8 @@ export function StatsAndHistoryPanel({
               ),
             )}
 
-            <p className="text-[11px] text-slate-400">
-              提示：冷热号与遗漏期数仅基于已入库的历史开奖数据统计，每期摇奖均为独立随机事件，历史频率不代表未来开出概率，请理性购彩。
+            <p className="text-[13px] text-[#4B5563]">
+              说明：冷热号与遗漏期数仅基于历史开奖数据统计，每期摇奖均为独立随机事件，历史频率不代表未来开出概率。
             </p>
           </div>
         ) : (

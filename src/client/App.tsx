@@ -1,5 +1,4 @@
 import {
-  Calculator,
   Camera,
   Check,
   Grid2x2,
@@ -69,14 +68,14 @@ import { StatsAndHistoryPanel } from './components/StatsAndHistoryPanel';
 import { TicketBuilder } from './components/TicketBuilder';
 
 const LOTTERY_TABS: Array<{ id: LotteryType; label: string; activeClass: string }> = [
-  { id: 'ssq', label: '双色球', activeClass: 'bg-white text-red-600 shadow-sm' },
-  { id: 'dlt', label: '大乐透', activeClass: 'bg-white text-amber-700 shadow-sm' },
-  { id: 'fc3d', label: '福彩3D', activeClass: 'bg-white text-indigo-700 shadow-sm' },
-  { id: 'pl3', label: '排列3', activeClass: 'bg-white text-indigo-700 shadow-sm' },
-  { id: 'pl5', label: '排列5', activeClass: 'bg-white text-indigo-700 shadow-sm' },
-  { id: 'kl8', label: '快乐8', activeClass: 'bg-white text-teal-700 shadow-sm' },
-  { id: 'qlc', label: '七乐彩', activeClass: 'bg-white text-teal-700 shadow-sm' },
-  { id: 'qxc', label: '七星彩', activeClass: 'bg-white text-teal-700 shadow-sm' },
+  { id: 'ssq', label: '双色球', activeClass: 'bg-[#111827] text-white' },
+  { id: 'dlt', label: '大乐透', activeClass: 'bg-[#B45309] text-white' },
+  { id: 'fc3d', label: '福彩3D', activeClass: 'bg-[#3730A3] text-white' },
+  { id: 'pl3', label: '排列3', activeClass: 'bg-[#3730A3] text-white' },
+  { id: 'pl5', label: '排列5', activeClass: 'bg-[#3730A3] text-white' },
+  { id: 'kl8', label: '快乐8', activeClass: 'bg-[#0F766E] text-white' },
+  { id: 'qlc', label: '七乐彩', activeClass: 'bg-[#0F766E] text-white' },
+  { id: 'qxc', label: '七星彩', activeClass: 'bg-[#0F766E] text-white' },
 ];
 
 function isDigitGame(t: LotteryType): t is DigitLotteryType {
@@ -105,7 +104,7 @@ export default function App() {
   const [dltEntries, setDltEntries] = useState<DltTicketEntry[]>([]);
   const [dltSummary, setDltSummary] = useState<DltCheckSummary | null>(null);
 
-  // 每日数字彩状态（按彩种分桶）
+  // 每日数字彩状态
   const [digitDrawsMap, setDigitDrawsMap] = useState<Record<DigitLotteryType, DigitDrawRecord[]>>({
     fc3d: [],
     pl3: [],
@@ -135,7 +134,7 @@ export default function App() {
     pl5: null,
   });
 
-  // 扩展数字彩状态（快乐8 / 七乐彩 / 七星彩）
+  // 扩展数字彩状态
   const [extDrawsMap, setExtDrawsMap] = useState<Record<ExtLotteryType, ExtDrawRecord[]>>({
     kl8: [],
     qlc: [],
@@ -421,63 +420,39 @@ export default function App() {
     : totalPendingBets * BET_UNIT_PRICE;
 
   const accentBtn = isExt
-    ? 'bg-teal-600 hover:bg-teal-700'
+    ? 'bg-[#0F766E] hover:bg-[#115E59]'
     : isDigit
-      ? 'bg-indigo-600 hover:bg-indigo-700'
+      ? 'bg-[#3730A3] hover:bg-[#312E81]'
       : isDlt
-        ? 'bg-amber-600 hover:bg-amber-700'
-        : 'bg-red-600 hover:bg-red-700';
+        ? 'bg-[#B45309] hover:bg-[#92400E]'
+        : 'bg-[#C81E1E] hover:bg-[#A81818]';
 
-  const accentBorderTab = isExt
-    ? 'border-teal-600 text-teal-700 bg-white'
+  const accentTabActive = isExt
+    ? 'border-[#0F766E] text-[#0F766E]'
     : isDigit
-      ? 'border-indigo-600 text-indigo-700 bg-white'
+      ? 'border-[#3730A3] text-[#3730A3]'
       : isDlt
-        ? 'border-amber-600 text-amber-700 bg-white'
-        : 'border-red-600 text-red-600 bg-white';
+        ? 'border-[#B45309] text-[#B45309]'
+        : 'border-[#C81E1E] text-[#C81E1E]';
 
   return (
-    <div className="min-h-screen flex flex-col">
-      {/* 顶栏 */}
-      <header className="sticky top-0 z-30 bg-white/90 backdrop-blur border-b border-slate-200">
-        <div className="max-w-4xl mx-auto px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5">
-            <span
-              className={`w-8 h-8 rounded-xl text-white font-bold flex items-center justify-center shadow-sm text-sm ${
-                isDigit
-                  ? 'bg-gradient-to-br from-indigo-500 to-violet-600'
-                  : isDlt
-                    ? 'bg-gradient-to-br from-amber-500 to-orange-600'
-                    : 'bg-gradient-to-br from-red-500 to-rose-600'
-              }`}
-            >
-              6L
+    <div className="min-h-screen flex flex-col bg-[#F6F7F9] text-[#111827]">
+      {/* 紧凑单行顶栏 */}
+      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-[#E2E6ED]">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+          <div className="flex items-baseline gap-2.5 shrink-0">
+            <span className="text-[22px] font-extrabold tracking-[-0.04em] text-[#111827]">
+              6luck
             </span>
-            <div>
-              <h1 className="font-bold text-slate-900 leading-tight text-base">6luck 彩票查奖</h1>
-              <p className="text-[11px] text-slate-500 leading-tight">
-                福彩 · 体彩全玩法智能查奖
-              </p>
-            </div>
+            <span className="hidden md:inline text-[13px] font-medium text-[#4B5563]">
+              数字彩开奖与查奖
+            </span>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setSettingsOpen(true)}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition cursor-pointer ${
-              authenticated
-                ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
-                : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-            }`}
+          <nav
+            aria-label="彩种切换"
+            className="flex items-center gap-1 overflow-x-auto py-1 no-scrollbar"
           >
-            {authenticated ? <ShieldCheck className="w-4 h-4" /> : <Settings className="w-4 h-4" />}
-            {authenticated ? '已登录设置' : '设置'}
-          </button>
-        </div>
-
-        {/* 彩种导航条 */}
-        <div className="max-w-4xl mx-auto px-4 pb-2.5 overflow-x-auto">
-          <div className="inline-flex rounded-xl bg-slate-100 p-1 text-xs font-semibold gap-0.5">
             {LOTTERY_TABS.map((tab) => (
               <button
                 key={tab.id}
@@ -486,19 +461,35 @@ export default function App() {
                   setLotteryType(tab.id);
                   setCheckError('');
                 }}
-                className={`px-3.5 py-1.5 rounded-lg whitespace-nowrap transition cursor-pointer ${
-                  lotteryType === tab.id ? tab.activeClass : 'text-slate-600 hover:text-slate-900'
+                className={`px-3 py-1.5 rounded-lg text-[13px] font-semibold whitespace-nowrap motion-snappy cursor-pointer ${
+                  lotteryType === tab.id
+                    ? tab.activeClass
+                    : 'text-[#4B5563] hover:text-[#111827] hover:bg-[#EEF1F5]'
                 }`}
               >
                 {tab.label}
               </button>
             ))}
-          </div>
+          </nav>
+
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[13px] font-semibold border motion-snappy shrink-0 cursor-pointer ${
+              authenticated
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100'
+                : 'bg-white border-[#D4DAE3] text-[#111827] hover:bg-[#F6F7F9]'
+            }`}
+          >
+            {authenticated ? <ShieldCheck className="w-4 h-4" /> : <Settings className="w-4 h-4" />}
+            <span className="hidden sm:inline">{authenticated ? '管理设置' : '设置'}</span>
+          </button>
         </div>
       </header>
 
-      {/* 主体 */}
-      <main className="flex-1 max-w-4xl w-full mx-auto px-4 py-6 space-y-6">
+      {/* 主体容器 */}
+      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
+        {/* 全宽开奖公告舞台 */}
         {isExt ? (
           <ExtDrawBanner
             lotteryType={lotteryType}
@@ -547,493 +538,472 @@ export default function App() {
           />
         )}
 
-        {/* 录入工作台 */}
-        <section className="rounded-2xl bg-white border border-slate-200 shadow-sm overflow-hidden">
-          <div className="flex border-b border-slate-200 bg-slate-50/60">
-            <button
-              type="button"
-              onClick={() => setActiveTab('manual')}
-              className={`flex-1 py-3.5 text-sm font-semibold inline-flex items-center justify-center gap-2 border-b-2 transition cursor-pointer ${
-                activeTab === 'manual' ? accentBorderTab : 'border-transparent text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              <Grid2x2 className="w-4 h-4" />
-              手动选号 / 粘贴
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('ocr')}
-              className={`flex-1 py-3.5 text-sm font-semibold inline-flex items-center justify-center gap-2 border-b-2 transition cursor-pointer ${
-                activeTab === 'ocr' ? accentBorderTab : 'border-transparent text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              <Camera className="w-4 h-4" />
-              拍照 / 传图识别
-            </button>
-          </div>
-
-          <div className="p-5 sm:p-6">
-            {isExt ? (
-              <ExtTicketBuilder
-                lotteryType={lotteryType}
-                onAddEntries={(newList) => {
-                  setExtEntriesMap((prev) => ({
-                    ...prev,
-                    [lotteryType]: [...prev[lotteryType], ...newList],
-                  }));
-                  setExtSummaryMap((prev) => ({ ...prev, [lotteryType]: null }));
-                  setCheckError('');
-                }}
-              />
-            ) : activeTab === 'manual' ? (
-              isDigit ? (
-                <DigitTicketBuilder
-                  lotteryType={lotteryType}
-                  onAddEntries={(newList) => {
-                    setDigitEntriesMap((prev) => ({
-                      ...prev,
-                      [lotteryType]: [...prev[lotteryType], ...newList],
-                    }));
-                    setDigitSummaryMap((prev) => ({ ...prev, [lotteryType]: null }));
-                    setCheckError('');
-                  }}
-                />
-              ) : isDlt ? (
-                <DltTicketBuilder
-                  onAddEntries={(newList) => {
-                    setDltEntries((prev) => [...prev, ...newList]);
-                    setDltSummary(null);
-                    setCheckError('');
-                  }}
-                />
-              ) : (
-                <TicketBuilder
-                  onAddEntries={(newList) => {
-                    setSsqEntries((prev) => [...prev, ...newList]);
-                    setSsqSummary(null);
-                    setCheckError('');
-                  }}
-                />
-              )
-            ) : (
-              <OcrUploader
-                lotteryType={lotteryType}
-                authenticated={authenticated}
-                onOpenSettings={() => setSettingsOpen(true)}
-                onRecognizedSsq={handleSsqOcr}
-                onRecognizedDlt={handleDltOcr}
-                onRecognizedDigit={handleDigitOcr}
-              />
-            )}
-          </div>
-        </section>
-
-        {/* 待核对号码列表 */}
-        <section className="rounded-2xl bg-white border border-slate-200 p-5 sm:p-6 shadow-sm space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="font-semibold text-slate-800 flex items-center gap-2">
-              <Calculator
-                className={`w-4 h-4 ${isDigit ? 'text-indigo-600' : isDlt ? 'text-amber-600' : 'text-red-600'}`}
-              />
-              待核对号码列表（{currentGameLabel}）
-              <span className="text-xs font-normal text-slate-500">
-                {currentCount} 组 · 共 {totalPendingBets} 注 · ¥{totalPendingCost}
-              </span>
-            </h2>
-            {currentCount > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  if (isExt) {
-                    setExtEntriesMap((prev) => ({ ...prev, [lotteryType]: [] }));
-                    setExtSummaryMap((prev) => ({ ...prev, [lotteryType]: null }));
-                  } else if (isDigit) {
-                    setDigitEntriesMap((prev) => ({ ...prev, [lotteryType]: [] }));
-                    setDigitSummaryMap((prev) => ({ ...prev, [lotteryType]: null }));
-                  } else if (isDlt) {
-                    setDltEntries([]);
-                    setDltSummary(null);
-                  } else {
-                    setSsqEntries([]);
-                    setSsqSummary(null);
-                  }
-                }}
-                className="text-xs text-slate-500 hover:text-red-600 cursor-pointer"
-              >
-                全部清空
-              </button>
-            )}
-          </div>
-
-          {currentCount === 0 ? (
-            <div className="py-8 text-center text-sm text-slate-400 border border-dashed border-slate-200 rounded-xl">
-              请通过上方「手动选号」{isExt ? '' : '或「拍照识别」'}添加您的{currentGameLabel}号码
-            </div>
-          ) : isExt ? (
-            <div className="space-y-2.5">
-              {currentExtEntries.map((e, idx) => {
-                const bets = countExtTicketBets(e);
-                return (
-                  <div
-                    key={idx}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-50 border border-slate-200 px-3.5 py-2.5"
+        {/* 12 列非对称工作台：左 8 列选号与结果 + 右 4 列吸顶实体票据核对单 */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <div className="lg:col-span-8 space-y-6">
+            <section className="rounded-2xl bg-white border border-[#E2E6ED] overflow-hidden">
+              <div className="flex border-b border-[#E2E6ED] px-2 bg-[#FAFBFC]">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('manual')}
+                  className={`px-5 py-3.5 text-[15px] font-semibold inline-flex items-center gap-2 border-b-2 -mb-px motion-snappy cursor-pointer ${
+                    activeTab === 'manual'
+                      ? accentTabActive
+                      : 'border-transparent text-[#4B5563] hover:text-[#111827]'
+                  }`}
+                >
+                  <Grid2x2 className="w-4 h-4" />
+                  手动选号与粘贴
+                </button>
+                {!isExt && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('ocr')}
+                    className={`px-5 py-3.5 text-[15px] font-semibold inline-flex items-center gap-2 border-b-2 -mb-px motion-snappy cursor-pointer ${
+                      activeTab === 'ocr'
+                        ? accentTabActive
+                        : 'border-transparent text-[#4B5563] hover:text-[#111827]'
+                    }`}
                   >
-                    <div className="flex flex-wrap items-center gap-1.5 text-xs font-mono">
-                      <span className="font-semibold text-slate-500 mr-1">#{idx + 1}</span>
-                      {e.lotteryType === 'kl8' && (
-                        <>
-                          <span className="px-1.5 py-0.5 rounded bg-teal-50 border border-teal-200 text-teal-700 font-semibold">
-                            选{e.pick}
-                          </span>
-                          {e.numbers.map((n) => (
+                    <Camera className="w-4 h-4" />
+                    拍照识别票面
+                  </button>
+                )}
+              </div>
+
+              <div className="p-5 sm:p-6">
+                {isExt ? (
+                  <ExtTicketBuilder
+                    lotteryType={lotteryType}
+                    onAddEntries={(newList) => {
+                      setExtEntriesMap((prev) => ({
+                        ...prev,
+                        [lotteryType]: [...prev[lotteryType], ...newList],
+                      }));
+                      setExtSummaryMap((prev) => ({ ...prev, [lotteryType]: null }));
+                      setCheckError('');
+                    }}
+                  />
+                ) : activeTab === 'manual' ? (
+                  isDigit ? (
+                    <DigitTicketBuilder
+                      lotteryType={lotteryType}
+                      onAddEntries={(newList) => {
+                        setDigitEntriesMap((prev) => ({
+                          ...prev,
+                          [lotteryType]: [...prev[lotteryType], ...newList],
+                        }));
+                        setDigitSummaryMap((prev) => ({ ...prev, [lotteryType]: null }));
+                        setCheckError('');
+                      }}
+                    />
+                  ) : isDlt ? (
+                    <DltTicketBuilder
+                      onAddEntries={(newList) => {
+                        setDltEntries((prev) => [...prev, ...newList]);
+                        setDltSummary(null);
+                        setCheckError('');
+                      }}
+                    />
+                  ) : (
+                    <TicketBuilder
+                      onAddEntries={(newList) => {
+                        setSsqEntries((prev) => [...prev, ...newList]);
+                        setSsqSummary(null);
+                        setCheckError('');
+                      }}
+                    />
+                  )
+                ) : (
+                  <OcrUploader
+                    lotteryType={lotteryType}
+                    authenticated={authenticated}
+                    onOpenSettings={() => setSettingsOpen(true)}
+                    onRecognizedSsq={handleSsqOcr}
+                    onRecognizedDlt={handleDltOcr}
+                    onRecognizedDigit={handleDigitOcr}
+                  />
+                )}
+              </div>
+            </section>
+
+            {/* 中奖结果面板紧贴工作台下方 */}
+            {isExt ? (
+              currentExtSummary && <ExtResultPanel summary={currentExtSummary} />
+            ) : isDigit ? (
+              currentDigitSummary && <DigitResultPanel summary={currentDigitSummary} />
+            ) : isDlt ? (
+              dltSummary && <DltResultPanel summary={dltSummary} />
+            ) : (
+              ssqSummary && <ResultPanel summary={ssqSummary} />
+            )}
+          </div>
+
+          {/* 右侧 4 列吸顶实体票据核对单 */}
+          <aside className="lg:col-span-4 lg:sticky lg:top-22 rounded-2xl bg-white border border-[#E2E6ED] overflow-hidden">
+            <div className="px-5 py-4 border-b border-[#E2E6ED] flex items-center justify-between bg-[#FAFBFC]">
+              <div>
+                <h2 className="text-[17px] font-bold text-[#111827]">投注核对单</h2>
+                <p className="text-[13px] text-[#4B5563]">
+                  {currentGameLabel} · 第 {currentIssue || '—'} 期
+                </p>
+              </div>
+              {currentCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isExt) {
+                      setExtEntriesMap((prev) => ({ ...prev, [lotteryType]: [] }));
+                      setExtSummaryMap((prev) => ({ ...prev, [lotteryType]: null }));
+                    } else if (isDigit) {
+                      setDigitEntriesMap((prev) => ({ ...prev, [lotteryType]: [] }));
+                      setDigitSummaryMap((prev) => ({ ...prev, [lotteryType]: null }));
+                    } else if (isDlt) {
+                      setDltEntries([]);
+                      setDltSummary(null);
+                    } else {
+                      setSsqEntries([]);
+                      setSsqSummary(null);
+                    }
+                  }}
+                  className="text-[13px] font-medium text-[#4B5563] hover:text-[#C81E1E] motion-snappy cursor-pointer"
+                >
+                  清空
+                </button>
+              )}
+            </div>
+
+            <div className="max-h-[420px] overflow-y-auto divide-y divide-[#E2E6ED]">
+              {currentCount === 0 ? (
+                <div className="px-5 py-12 text-center text-[14px] text-[#4B5563]">
+                  尚未添加号码，请在左侧选号盘或拍照识图添加。
+                </div>
+              ) : isExt ? (
+                currentExtEntries.map((e, idx) => {
+                  const bets = countExtTicketBets(e);
+                  return (
+                    <div key={idx} className="px-5 py-3.5 space-y-2.5">
+                      <div className="flex items-center justify-between text-[13px] text-[#4B5563]">
+                        <span className="font-semibold text-[#111827]">
+                          第 {idx + 1} 组{e.lotteryType === 'kl8' ? ` · 选${e.pick}` : ''}
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <span>{bets} 注</span>
+                          <input
+                            type="number"
+                            min={1}
+                            max={99}
+                            value={e.multiple}
+                            onChange={(ev) => {
+                              const safeMult = Math.max(1, Math.min(99, Number(ev.target.value) || 1));
+                              setExtEntriesMap((prev) => ({
+                                ...prev,
+                                [lotteryType]: prev[lotteryType].map((item, i) =>
+                                  i === idx ? { ...item, multiple: safeMult } : item,
+                                ),
+                              }));
+                              setExtSummaryMap((prev) => ({ ...prev, [lotteryType]: null }));
+                            }}
+                            className="w-12 text-center rounded-md border border-[#D4DAE3] py-0.5 text-[13px] font-semibold text-[#111827]"
+                          />
+                          <span>倍</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setExtEntriesMap((prev) => ({
+                                ...prev,
+                                [lotteryType]: prev[lotteryType].filter((_, i) => i !== idx),
+                              }));
+                              setExtSummaryMap((prev) => ({ ...prev, [lotteryType]: null }));
+                            }}
+                            className="p-1 text-slate-400 hover:text-[#C81E1E] cursor-pointer"
+                            title="删除"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 text-[13px] tabular-nums">
+                        {e.lotteryType === 'kl8' &&
+                          e.numbers.map((n) => (
                             <span
                               key={n}
-                              className="px-1.5 py-0.5 rounded bg-teal-600 text-white font-semibold"
+                              className="px-1.5 py-0.5 rounded-md bg-teal-50 text-[#0F766E] font-semibold"
                             >
                               {formatBall(n)}
                             </span>
                           ))}
-                        </>
-                      )}
-                      {e.lotteryType === 'qlc' &&
-                        e.numbers.map((n) => <Ball key={n} num={n} color="red" size="sm" />)}
-                      {e.lotteryType === 'qxc' &&
-                        e.positions.map((pos, pIdx) => (
-                          <span
-                            key={pIdx}
-                            className={`px-2 py-0.5 rounded border ${
-                              pIdx === 6
-                                ? 'bg-blue-50 text-blue-800 border-blue-200'
-                                : 'bg-teal-50 text-teal-800 border-teal-200'
-                            }`}
-                          >
-                            {pIdx + 1}:{pos.join('/')}
-                          </span>
-                        ))}
-                    </div>
-
-                    <div className="flex items-center gap-2.5 ml-auto text-xs text-slate-600">
-                      <span>{bets} 注</span>
-                      <label className="inline-flex items-center gap-1">
-                        <input
-                          type="number"
-                          min={1}
-                          max={99}
-                          value={e.multiple}
-                          onChange={(ev) => {
-                            const safeMult = Math.max(1, Math.min(99, Number(ev.target.value) || 1));
-                            setExtEntriesMap((prev) => ({
-                              ...prev,
-                              [lotteryType]: prev[lotteryType].map((item, i) =>
-                                i === idx ? { ...item, multiple: safeMult } : item,
-                              ),
-                            }));
-                            setExtSummaryMap((prev) => ({ ...prev, [lotteryType]: null }));
-                          }}
-                          className="w-12 text-center rounded border border-slate-300 bg-white py-0.5 font-semibold text-slate-800"
-                        />
-                        倍
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setExtEntriesMap((prev) => ({
-                            ...prev,
-                            [lotteryType]: prev[lotteryType].filter((_, i) => i !== idx),
-                          }));
-                          setExtSummaryMap((prev) => ({ ...prev, [lotteryType]: null }));
-                        }}
-                        className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
-                        title="删除此组"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          ) : isDigit ? (
-            <div className="space-y-2.5">
-              {currentDigitEntries.map((e, idx) => {
-                const bets = countDigitTicketBets(e);
-                const meta = DIGIT_GAME_META[lotteryType];
-                return (
-                  <div
-                    key={idx}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-50 border border-slate-200 px-3.5 py-2.5"
-                  >
-                    <div className="flex flex-wrap items-center gap-1.5 text-xs font-mono">
-                      <span className="font-semibold text-slate-500 mr-1">#{idx + 1}</span>
-                      <span className="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-600">
-                        {getDigitModeLabel(e.mode)}
-                      </span>
-                      {e.mode === 'direct'
-                        ? e.positions.map((pos, pIdx) => (
+                        {e.lotteryType === 'qlc' &&
+                          e.numbers.map((n) => <Ball key={n} num={n} color="red" size="sm" />)}
+                        {e.lotteryType === 'qxc' &&
+                          e.positions.map((pos, pIdx) => (
                             <span
                               key={pIdx}
-                              className="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-800 border border-indigo-200"
+                              className={`px-1.5 py-0.5 rounded-md font-semibold ${
+                                pIdx === 6
+                                  ? 'bg-blue-50 text-blue-700'
+                                  : 'bg-teal-50 text-[#0F766E]'
+                              }`}
                             >
-                              {meta.positionLabels[pIdx]}:{pos.join('/')}
-                            </span>
-                          ))
-                        : e.positions[0].map((d) => (
-                            <span
-                              key={d}
-                              className="w-6 h-6 rounded-md bg-indigo-600 text-white inline-flex items-center justify-center font-bold"
-                            >
-                              {d}
+                              {pos.join('/')}
                             </span>
                           ))}
+                      </div>
                     </div>
-
-                    <div className="flex items-center gap-2.5 ml-auto text-xs text-slate-600">
-                      <span>{bets} 注</span>
-                      <label className="inline-flex items-center gap-1">
-                        <input
-                          type="number"
-                          min={1}
-                          max={99}
-                          value={e.multiple}
-                          onChange={(ev) => {
-                            const safeMult = Math.max(1, Math.min(99, Number(ev.target.value) || 1));
-                            setDigitEntriesMap((prev) => ({
-                              ...prev,
-                              [lotteryType]: prev[lotteryType].map((item, i) =>
-                                i === idx ? { ...item, multiple: safeMult } : item,
-                              ),
-                            }));
-                            setDigitSummaryMap((prev) => ({ ...prev, [lotteryType]: null }));
-                          }}
-                          className="w-12 text-center rounded border border-slate-300 bg-white py-0.5 font-semibold text-slate-800"
-                        />
-                        倍
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDigitEntriesMap((prev) => ({
-                            ...prev,
-                            [lotteryType]: prev[lotteryType].filter((_, i) => i !== idx),
-                          }));
-                          setDigitSummaryMap((prev) => ({ ...prev, [lotteryType]: null }));
-                        }}
-                        className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
-                        title="删除此组"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          ) : isDlt ? (
-            <div className="space-y-2.5">
-              {dltEntries.map((e, idx) => {
-                const bets = countDltTicketBets(e);
-                const typeLabel =
-                  e.type === 'single' ? '单式' : e.type === 'multiple' ? '复式' : '胆拖';
-                return (
-                  <div
-                    key={idx}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-50 border border-slate-200 px-3.5 py-2.5"
-                  >
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-xs font-semibold text-slate-500 mr-1">#{idx + 1}</span>
-                      <span className="text-[11px] px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-600">
-                        {typeLabel}
-                      </span>
-                      {e.additional && (
-                        <span className="text-[11px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-medium">
-                          追加
+                  );
+                })
+              ) : isDigit ? (
+                currentDigitEntries.map((e, idx) => {
+                  const bets = countDigitTicketBets(e);
+                  const meta = DIGIT_GAME_META[lotteryType];
+                  return (
+                    <div key={idx} className="px-5 py-3.5 space-y-2.5">
+                      <div className="flex items-center justify-between text-[13px] text-[#4B5563]">
+                        <span className="font-semibold text-[#111827]">
+                          第 {idx + 1} 组 · {getDigitModeLabel(e.mode)}
                         </span>
-                      )}
-                      {e.type === 'dantuo' ? (
-                        <>
-                          {e.frontDan.map((n) => (
-                            <Ball key={`fd-${n}`} num={n} color="red" size="sm" badge="胆" />
-                          ))}
-                          <span className="text-xs text-slate-400">|</span>
-                          {e.frontTuo.map((n) => (
-                            <Ball key={`ft-${n}`} num={n} color="red" size="sm" />
-                          ))}
-                        </>
-                      ) : (
-                        e.fronts.map((n) => <Ball key={`f-${n}`} num={n} color="red" size="sm" />)
-                      )}
-                      <span className="text-slate-300 font-bold">+</span>
-                      {e.type === 'dantuo' ? (
-                        <>
-                          {e.backDan.map((n) => (
-                            <Ball key={`bd-${n}`} num={n} color="blue" size="sm" badge="胆" />
-                          ))}
-                          {e.backDan.length > 0 && <span className="text-xs text-slate-400">|</span>}
-                          {e.backTuo.map((n) => (
-                            <Ball key={`bt-${n}`} num={n} color="blue" size="sm" />
-                          ))}
-                        </>
-                      ) : (
-                        e.backs.map((n) => <Ball key={`b-${n}`} num={n} color="blue" size="sm" />)
-                      )}
+                        <div className="flex items-center gap-2">
+                          <span>{bets} 注</span>
+                          <input
+                            type="number"
+                            min={1}
+                            max={99}
+                            value={e.multiple}
+                            onChange={(ev) => {
+                              const safeMult = Math.max(1, Math.min(99, Number(ev.target.value) || 1));
+                              setDigitEntriesMap((prev) => ({
+                                ...prev,
+                                [lotteryType]: prev[lotteryType].map((item, i) =>
+                                  i === idx ? { ...item, multiple: safeMult } : item,
+                                ),
+                              }));
+                              setDigitSummaryMap((prev) => ({ ...prev, [lotteryType]: null }));
+                            }}
+                            className="w-12 text-center rounded-md border border-[#D4DAE3] py-0.5 text-[13px] font-semibold text-[#111827]"
+                          />
+                          <span>倍</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDigitEntriesMap((prev) => ({
+                                ...prev,
+                                [lotteryType]: prev[lotteryType].filter((_, i) => i !== idx),
+                              }));
+                              setDigitSummaryMap((prev) => ({ ...prev, [lotteryType]: null }));
+                            }}
+                            className="p-1 text-slate-400 hover:text-[#C81E1E] cursor-pointer"
+                            title="删除"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 text-[13px] tabular-nums">
+                        {e.mode === 'direct'
+                          ? e.positions.map((pos, pIdx) => (
+                              <span
+                                key={pIdx}
+                                className="px-2 py-0.5 rounded-md bg-indigo-50 text-[#3730A3] font-semibold"
+                              >
+                                {meta.positionLabels[pIdx]}:{pos.join('/')}
+                              </span>
+                            ))
+                          : e.positions[0].map((d) => (
+                              <Ball key={d} num={d} color="indigo" size="sm" unpadded />
+                            ))}
+                      </div>
                     </div>
-
-                    <div className="flex items-center gap-2.5 ml-auto text-xs text-slate-600">
-                      <label className="inline-flex items-center gap-1 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={e.additional}
-                          onChange={(ev) => {
-                            setDltEntries((prev) =>
-                              prev.map((item, i) =>
-                                i === idx ? { ...item, additional: ev.target.checked } : item,
-                              ),
-                            );
-                            setDltSummary(null);
-                          }}
-                          className="accent-amber-600"
-                        />
-                        追加
-                      </label>
-                      <span>{bets} 注</span>
-                      <label className="inline-flex items-center gap-1">
-                        <input
-                          type="number"
-                          min={1}
-                          max={99}
-                          value={e.multiple}
-                          onChange={(ev) => {
-                            const safeMult = Math.max(1, Math.min(99, Number(ev.target.value) || 1));
-                            setDltEntries((prev) =>
-                              prev.map((item, i) =>
-                                i === idx ? { ...item, multiple: safeMult } : item,
-                              ),
-                            );
-                            setDltSummary(null);
-                          }}
-                          className="w-12 text-center rounded border border-slate-300 bg-white py-0.5 font-semibold text-slate-800"
-                        />
-                        倍
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDltEntries((prev) => prev.filter((_, i) => i !== idx));
-                          setDltSummary(null);
-                        }}
-                        className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
-                        title="删除此组"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                  );
+                })
+              ) : isDlt ? (
+                dltEntries.map((e, idx) => {
+                  const bets = countDltTicketBets(e);
+                  const typeLabel =
+                    e.type === 'single' ? '单式' : e.type === 'multiple' ? '复式' : '胆拖';
+                  return (
+                    <div key={idx} className="px-5 py-3.5 space-y-2.5">
+                      <div className="flex items-center justify-between text-[13px] text-[#4B5563]">
+                        <span className="font-semibold text-[#111827]">
+                          第 {idx + 1} 组 · {typeLabel}
+                          {e.additional ? ' · 追加' : ''}
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <label className="inline-flex items-center gap-1 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={e.additional}
+                              onChange={(ev) => {
+                                setDltEntries((prev) =>
+                                  prev.map((item, i) =>
+                                    i === idx ? { ...item, additional: ev.target.checked } : item,
+                                  ),
+                                );
+                                setDltSummary(null);
+                              }}
+                              className="accent-[#B45309]"
+                            />
+                            追加
+                          </label>
+                          <input
+                            type="number"
+                            min={1}
+                            max={99}
+                            value={e.multiple}
+                            onChange={(ev) => {
+                              const safeMult = Math.max(1, Math.min(99, Number(ev.target.value) || 1));
+                              setDltEntries((prev) =>
+                                prev.map((item, i) =>
+                                  i === idx ? { ...item, multiple: safeMult } : item,
+                                ),
+                              );
+                              setDltSummary(null);
+                            }}
+                            className="w-12 text-center rounded-md border border-[#D4DAE3] py-0.5 text-[13px] font-semibold text-[#111827]"
+                          />
+                          <span>倍</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDltEntries((prev) => prev.filter((_, i) => i !== idx));
+                              setDltSummary(null);
+                            }}
+                            className="p-1 text-slate-400 hover:text-[#C81E1E] cursor-pointer"
+                            title="删除"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {e.type === 'dantuo' ? (
+                          <>
+                            {e.frontDan.map((n) => (
+                              <Ball key={`fd-${n}`} num={n} color="amber" size="sm" badge="胆" />
+                            ))}
+                            <span className="text-slate-300">|</span>
+                            {e.frontTuo.map((n) => (
+                              <Ball key={`ft-${n}`} num={n} color="amber" size="sm" />
+                            ))}
+                          </>
+                        ) : (
+                          e.fronts.map((n) => <Ball key={`f-${n}`} num={n} color="amber" size="sm" />)
+                        )}
+                        <span className="text-slate-300 font-bold">+</span>
+                        {e.type === 'dantuo' ? (
+                          <>
+                            {e.backDan.map((n) => (
+                              <Ball key={`bd-${n}`} num={n} color="blue" size="sm" badge="胆" />
+                            ))}
+                            {e.backTuo.map((n) => (
+                              <Ball key={`bt-${n}`} num={n} color="blue" size="sm" />
+                            ))}
+                          </>
+                        ) : (
+                          e.backs.map((n) => <Ball key={`b-${n}`} num={n} color="blue" size="sm" />)
+                        )}
+                        <span className="ml-auto text-[13px] text-[#4B5563]">{bets} 注</span>
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })
+              ) : (
+                ssqEntries.map((e, idx) => {
+                  const bets = countTicketBets(e);
+                  const typeLabel =
+                    e.type === 'single' ? '单式' : e.type === 'multiple' ? '复式' : '胆拖';
+                  return (
+                    <div key={idx} className="px-5 py-3.5 space-y-2.5">
+                      <div className="flex items-center justify-between text-[13px] text-[#4B5563]">
+                        <span className="font-semibold text-[#111827]">
+                          第 {idx + 1} 组 · {typeLabel}
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <span>{bets} 注</span>
+                          <input
+                            type="number"
+                            min={1}
+                            max={99}
+                            value={e.multiple}
+                            onChange={(ev) => {
+                              const safeMult = Math.max(1, Math.min(99, Number(ev.target.value) || 1));
+                              setSsqEntries((prev) =>
+                                prev.map((item, i) =>
+                                  i === idx ? { ...item, multiple: safeMult } : item,
+                                ),
+                              );
+                              setSsqSummary(null);
+                            }}
+                            className="w-12 text-center rounded-md border border-[#D4DAE3] py-0.5 text-[13px] font-semibold text-[#111827]"
+                          />
+                          <span>倍</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSsqEntries((prev) => prev.filter((_, i) => i !== idx));
+                              setSsqSummary(null);
+                            }}
+                            className="p-1 text-slate-400 hover:text-[#C81E1E] cursor-pointer"
+                            title="删除"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {e.type === 'dantuo' ? (
+                          <>
+                            {e.redDan.map((n) => (
+                              <Ball key={`d-${n}`} num={n} color="red" size="sm" badge="胆" />
+                            ))}
+                            <span className="text-slate-300">|</span>
+                            {e.redTuo.map((n) => (
+                              <Ball key={`t-${n}`} num={n} color="red" size="sm" />
+                            ))}
+                          </>
+                        ) : (
+                          e.reds.map((n) => <Ball key={`r-${n}`} num={n} color="red" size="sm" />)
+                        )}
+                        <span className="text-slate-300 font-bold">+</span>
+                        {(e.type === 'single' ? [e.blue] : e.blues).map((n) => (
+                          <Ball key={`b-${n}`} num={n} color="blue" size="sm" />
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
             </div>
-          ) : (
-            <div className="space-y-2.5">
-              {ssqEntries.map((e, idx) => {
-                const bets = countTicketBets(e);
-                const typeLabel =
-                  e.type === 'single' ? '单式' : e.type === 'multiple' ? '复式' : '胆拖';
-                return (
-                  <div
-                    key={idx}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-50 border border-slate-200 px-3.5 py-2.5"
-                  >
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-xs font-semibold text-slate-500 mr-1">#{idx + 1}</span>
-                      <span className="text-[11px] px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-600 mr-1">
-                        {typeLabel}
-                      </span>
-                      {e.type === 'dantuo' ? (
-                        <>
-                          {e.redDan.map((n) => (
-                            <Ball key={`d-${n}`} num={n} color="red" size="sm" badge="胆" />
-                          ))}
-                          <span className="text-xs text-slate-400">|</span>
-                          {e.redTuo.map((n) => (
-                            <Ball key={`t-${n}`} num={n} color="red" size="sm" />
-                          ))}
-                        </>
-                      ) : (
-                        e.reds.map((n) => <Ball key={`r-${n}`} num={n} color="red" size="sm" />)
-                      )}
-                      <span className="text-slate-300 font-bold">+</span>
-                      {(e.type === 'single' ? [e.blue] : e.blues).map((n) => (
-                        <Ball key={`b-${n}`} num={n} color="blue" size="sm" />
-                      ))}
-                    </div>
 
-                    <div className="flex items-center gap-2.5 ml-auto text-xs text-slate-600">
-                      <span>{bets} 注</span>
-                      <label className="inline-flex items-center gap-1">
-                        <input
-                          type="number"
-                          min={1}
-                          max={99}
-                          value={e.multiple}
-                          onChange={(ev) => {
-                            const safeMult = Math.max(1, Math.min(99, Number(ev.target.value) || 1));
-                            setSsqEntries((prev) =>
-                              prev.map((item, i) =>
-                                i === idx ? { ...item, multiple: safeMult } : item,
-                              ),
-                            );
-                            setSsqSummary(null);
-                          }}
-                          className="w-12 text-center rounded border border-slate-300 bg-white py-0.5 font-semibold text-slate-800"
-                        />
-                        倍
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSsqEntries((prev) => prev.filter((_, i) => i !== idx));
-                          setSsqSummary(null);
-                        }}
-                        className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
-                        title="删除此组"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
+            <div className="p-5 border-t border-[#E2E6ED] bg-[#FAFBFC] space-y-3.5">
+              <div className="flex items-baseline justify-between text-[14px]">
+                <span className="text-[#4B5563]">
+                  合计 {currentCount} 组 · {totalPendingBets} 注
+                </span>
+                <span className="text-lg font-bold text-[#111827] tabular-nums">
+                  ¥{totalPendingCost.toLocaleString('zh-CN')}
+                </span>
+              </div>
+
+              {checkError && (
+                <p className="text-[13px] text-[#C81E1E] bg-red-50 border border-red-200 rounded-xl px-3 py-2">
+                  {checkError}
+                </p>
+              )}
+
+              <button
+                type="button"
+                disabled={checking || currentCount === 0 || !currentIssue}
+                onClick={handleCheck}
+                className={`w-full py-3 rounded-xl text-white font-semibold text-[15px] disabled:opacity-45 motion-snappy flex items-center justify-center gap-2 shadow-sm cursor-pointer ${accentBtn}`}
+              >
+                {checking ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+                核对第 {currentIssue || '—'} 期中奖结果
+              </button>
             </div>
-          )}
+          </aside>
+        </div>
 
-          {checkError && (
-            <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
-              {checkError}
-            </p>
-          )}
-
-          <button
-            type="button"
-            disabled={checking || currentCount === 0 || !currentIssue}
-            onClick={handleCheck}
-            className={`w-full py-3 rounded-xl text-white font-semibold text-sm disabled:opacity-50 transition flex items-center justify-center gap-2 shadow-sm cursor-pointer ${accentBtn}`}
-          >
-            {checking ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
-            核对{currentGameLabel}第 {currentIssue || '—'} 期中奖结果
-          </button>
-        </section>
-
-        {/* 中奖结果面板 */}
-        {isExt ? (
-          currentExtSummary && <ExtResultPanel summary={currentExtSummary} />
-        ) : isDigit ? (
-          currentDigitSummary && <DigitResultPanel summary={currentDigitSummary} />
-        ) : isDlt ? (
-          dltSummary && <DltResultPanel summary={dltSummary} />
-        ) : (
-          ssqSummary && <ResultPanel summary={ssqSummary} />
-        )}
-
-        {/* 合规广告位（仅配置 VITE_ADSENSE_CLIENT 与 slot 时显示） */}
+        {/* 合规广告位（仅配置环境变量时显示） */}
         <AdSlot slotId={import.meta.env.VITE_ADSENSE_SLOT_MAIN as string | undefined} />
 
         {/* 冷热号统计与历期开奖归档 */}
@@ -1065,32 +1035,32 @@ export default function App() {
         <GuideSection />
       </main>
 
-      <footer className="py-6 px-4 text-center text-xs text-slate-400 space-y-2 border-t border-slate-200/70 bg-white/60">
-        <div className="flex flex-wrap items-center justify-center gap-4 text-slate-500">
+      <footer className="py-8 px-4 sm:px-6 text-center text-[13px] text-[#4B5563] space-y-2.5 border-t border-[#E2E6ED] bg-white">
+        <div className="flex flex-wrap items-center justify-center gap-6 font-medium text-[#111827]">
           <button
             type="button"
             onClick={() => setLegalDoc('privacy')}
-            className="hover:text-slate-800 hover:underline cursor-pointer"
+            className="hover:underline cursor-pointer"
           >
             隐私政策
           </button>
           <button
             type="button"
             onClick={() => setLegalDoc('disclaimer')}
-            className="hover:text-slate-800 hover:underline cursor-pointer"
+            className="hover:underline cursor-pointer"
           >
             免责声明
           </button>
           <button
             type="button"
             onClick={() => setLegalDoc('about')}
-            className="hover:text-slate-800 hover:underline cursor-pointer"
+            className="hover:underline cursor-pointer"
           >
             关于 6luck
           </button>
         </div>
         <p>
-          6luck · 运行于 Cloudflare Workers + D1 + Workers AI · 仅提供官方开奖查询与算奖工具，不提供购彩服务，兑奖请以官方公告为准
+          6luck 仅提供中国福利彩票与体育彩票公开开奖查询与算奖辅助，不提供购彩服务，兑奖请以官方公告为准。
         </p>
       </footer>
 
