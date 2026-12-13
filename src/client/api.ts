@@ -1,5 +1,10 @@
 import type {
   CheckSummary,
+  DigitCheckSummary,
+  DigitDrawRecord,
+  DigitLotteryType,
+  DigitOcrResult,
+  DigitTicketEntry,
   DltCheckSummary,
   DltDrawRecord,
   DltOcrResult,
@@ -43,6 +48,32 @@ export async function fetchDltDraws(
 
 export async function fetchLatestDltDraw(): Promise<{ draw: DltDrawRecord | null }> {
   return requestJson('/api/draws/latest?type=dlt');
+}
+
+export async function fetchDigitDraws(
+  lotteryType: DigitLotteryType,
+  limit = 50,
+  offset = 0,
+): Promise<{ draws: DigitDrawRecord[]; total: number }> {
+  return requestJson(`/api/draws?type=${lotteryType}&limit=${limit}&offset=${offset}`);
+}
+
+export async function fetchLatestDigitDraw(
+  lotteryType: DigitLotteryType,
+): Promise<{ draw: DigitDrawRecord | null }> {
+  return requestJson(`/api/draws/latest?type=${lotteryType}`);
+}
+
+export async function checkDigitTickets(
+  lotteryType: DigitLotteryType,
+  issue: string | undefined,
+  entries: DigitTicketEntry[],
+): Promise<DigitCheckSummary> {
+  return requestJson('/api/check', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ lotteryType, issue, entries }),
+  });
 }
 
 export async function checkTickets(issue: string | undefined, entries: TicketEntry[]): Promise<CheckSummary> {
@@ -106,6 +137,8 @@ export async function saveSettings(payload: {
   dltSyncCustomUrl?: string;
   dltSyncDays?: number[];
   dltSyncTimes?: string[];
+  digitSyncEnabled?: boolean;
+  digitSyncTimes?: string[];
 }): Promise<{ settings: PublicSettings }> {
   return requestJson('/api/settings', {
     method: 'PUT',
@@ -201,6 +234,20 @@ export async function ocrDltTicketImage(file: File): Promise<DltOcrResult> {
   const formData = new FormData();
   formData.append('image', compressed);
   formData.append('lotteryType', 'dlt');
+  return requestJson('/api/ocr', {
+    method: 'POST',
+    body: formData,
+  });
+}
+
+export async function ocrDigitTicketImage(
+  file: File,
+  lotteryType: DigitLotteryType,
+): Promise<DigitOcrResult> {
+  const compressed = await compressImageFile(file);
+  const formData = new FormData();
+  formData.append('image', compressed);
+  formData.append('lotteryType', lotteryType);
   return requestJson('/api/ocr', {
     method: 'POST',
     body: formData,

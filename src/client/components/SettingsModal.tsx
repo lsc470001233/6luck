@@ -101,7 +101,9 @@ export function SettingsModal({
   initialLottery = 'ssq',
 }: SettingsModalProps) {
   const [activeTab, setActiveTab] = useState<'sync' | 'ocr'>('sync');
-  const [syncLotteryTab, setSyncLotteryTab] = useState<LotteryType>(initialLottery);
+  const [syncLotteryTab, setSyncLotteryTab] = useState<'ssq' | 'dlt' | 'digit'>(
+    initialLottery === 'dlt' ? 'dlt' : initialLottery === 'ssq' ? 'ssq' : 'digit',
+  );
 
   const [password, setPassword] = useState('');
   const [loginLoading, setLoginLoading] = useState(false);
@@ -136,6 +138,10 @@ export function SettingsModal({
   const [dltSyncDays, setDltSyncDays] = useState<number[]>([1, 3, 6]);
   const [dltSyncTimes, setDltSyncTimes] = useState<string[]>(['21:45', '22:15', '22:45']);
 
+  // 每日数字彩拉取设置
+  const [digitSyncEnabled, setDigitSyncEnabled] = useState(true);
+  const [digitSyncTimes, setDigitSyncTimes] = useState<string[]>(['21:35', '22:05']);
+
   const [newTimeInput, setNewTimeInput] = useState('21:45');
 
   const [saving, setSaving] = useState(false);
@@ -144,7 +150,9 @@ export function SettingsModal({
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   useEffect(() => {
-    if (open) setSyncLotteryTab(initialLottery);
+    if (open) {
+      setSyncLotteryTab(initialLottery === 'dlt' ? 'dlt' : initialLottery === 'ssq' ? 'ssq' : 'digit');
+    }
   }, [open, initialLottery]);
 
   useEffect(() => {
@@ -177,6 +185,8 @@ export function SettingsModal({
         setDltSyncCustomUrl(s.dltSyncCustomUrl);
         setDltSyncDays(s.dltSyncDays);
         setDltSyncTimes(s.dltSyncTimes);
+        setDigitSyncEnabled(s.digitSyncEnabled);
+        setDigitSyncTimes(s.digitSyncTimes);
       })
       .catch((err) => {
         setFeedback({ type: 'err', text: err instanceof Error ? err.message : '加载设置失败' });
@@ -221,13 +231,23 @@ export function SettingsModal({
       setFeedback({ type: 'err', text: '请输入合法的 24 小时制时间，例如 21:30' });
       return;
     }
-    const setter = syncLotteryTab === 'dlt' ? setDltSyncTimes : setSyncTimes;
+    const setter =
+      syncLotteryTab === 'dlt'
+        ? setDltSyncTimes
+        : syncLotteryTab === 'digit'
+          ? setDigitSyncTimes
+          : setSyncTimes;
     setter((prev) => (prev.includes(val) ? prev : [...prev, val].sort()));
     setFeedback(null);
   };
 
   const handleRemoveTime = (t: string) => {
-    const setter = syncLotteryTab === 'dlt' ? setDltSyncTimes : setSyncTimes;
+    const setter =
+      syncLotteryTab === 'dlt'
+        ? setDltSyncTimes
+        : syncLotteryTab === 'digit'
+          ? setDigitSyncTimes
+          : setSyncTimes;
     setter((prev) => prev.filter((x) => x !== t));
   };
 
@@ -257,6 +277,8 @@ export function SettingsModal({
         dltSyncCustomUrl,
         dltSyncDays,
         dltSyncTimes,
+        digitSyncEnabled,
+        digitSyncTimes,
       });
       setSettings(updated);
       setExternalApiKey('');
@@ -287,10 +309,16 @@ export function SettingsModal({
     setSyncing(true);
     try {
       const res = await syncDraws(count, target);
-      const label = target === 'dlt' ? '超级大乐透' : '双色球';
+      const labels: Record<LotteryType, string> = {
+        ssq: '双色球',
+        dlt: '超级大乐透',
+        fc3d: '福彩 3D',
+        pl3: '排列 3',
+        pl5: '排列 5',
+      };
       setFeedback({
         type: 'ok',
-        text: `${label}同步成功（数据源：${res.source}），共更新 ${res.syncedCount} 期，最新期号 ${res.latestIssue}`,
+        text: `${labels[target]}同步成功（数据源：${res.source}），共更新 ${res.syncedCount} 期，最新期号 ${res.latestIssue}`,
       });
       onSynced();
     } catch (err) {
@@ -301,11 +329,26 @@ export function SettingsModal({
   };
 
   const curDays = syncLotteryTab === 'dlt' ? dltSyncDays : syncDays;
-  const curTimes = syncLotteryTab === 'dlt' ? dltSyncTimes : syncTimes;
-  const curEnabled = syncLotteryTab === 'dlt' ? dltSyncEnabled : syncEnabled;
-  const curLastAt = syncLotteryTab === 'dlt' ? settings?.dltLastAutoSyncAt : settings?.lastAutoSyncAt;
+  const curTimes =
+    syncLotteryTab === 'dlt' ? dltSyncTimes : syncLotteryTab === 'digit' ? digitSyncTimes : syncTimes;
+  const curEnabled =
+    syncLotteryTab === 'dlt'
+      ? dltSyncEnabled
+      : syncLotteryTab === 'digit'
+        ? digitSyncEnabled
+        : syncEnabled;
+  const curLastAt =
+    syncLotteryTab === 'dlt'
+      ? settings?.dltLastAutoSyncAt
+      : syncLotteryTab === 'digit'
+        ? settings?.digitLastAutoSyncAt
+        : settings?.lastAutoSyncAt;
   const curLastStatus =
-    syncLotteryTab === 'dlt' ? settings?.dltLastAutoSyncStatus : settings?.lastAutoSyncStatus;
+    syncLotteryTab === 'dlt'
+      ? settings?.dltLastAutoSyncStatus
+      : syncLotteryTab === 'digit'
+        ? settings?.digitLastAutoSyncStatus
+        : settings?.lastAutoSyncStatus;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 overflow-y-auto">
@@ -400,28 +443,39 @@ export function SettingsModal({
           ) : activeTab === 'sync' ? (
             <>
               {/* 彩种配置子切换 */}
-              <div className="inline-flex rounded-xl bg-slate-100 p-1">
+              <div className="inline-flex flex-wrap rounded-xl bg-slate-100 p-1">
                 <button
                   type="button"
                   onClick={() => setSyncLotteryTab('ssq')}
-                  className={`px-4 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
                     syncLotteryTab === 'ssq'
                       ? 'bg-white text-red-600 shadow-sm'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  双色球（福彩）
+                  双色球
                 </button>
                 <button
                   type="button"
                   onClick={() => setSyncLotteryTab('dlt')}
-                  className={`px-4 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
                     syncLotteryTab === 'dlt'
                       ? 'bg-white text-amber-700 shadow-sm'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  超级大乐透（体彩）
+                  超级大乐透
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSyncLotteryTab('digit')}
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                    syncLotteryTab === 'digit'
+                      ? 'bg-white text-indigo-700 shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  3D / 排列3 / 排列5
                 </button>
               </div>
 
@@ -429,35 +483,71 @@ export function SettingsModal({
               <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-2.5">
                 <div>
                   <h4 className="text-sm font-semibold text-slate-800">
-                    立即手动同步（{syncLotteryTab === 'dlt' ? '超级大乐透' : '双色球'}）
+                    立即手动同步（
+                    {syncLotteryTab === 'dlt'
+                      ? '超级大乐透'
+                      : syncLotteryTab === 'digit'
+                        ? '每日数字彩'
+                        : '双色球'}
+                    ）
                   </h4>
                   <p className="text-xs text-slate-500">
-                    按已保存的数据源配置立即拉取开奖记录并写入 D1（修改配置后请先点底部“保存全部配置”）
+                    按已保存的数据源配置立即拉取开奖记录并写入 D1
                   </p>
                 </div>
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    disabled={syncing}
-                    onClick={() => handleSync(30, syncLotteryTab)}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-white text-xs font-medium disabled:opacity-50 cursor-pointer ${
-                      syncLotteryTab === 'dlt'
-                        ? 'bg-amber-600 hover:bg-amber-700'
-                        : 'bg-red-600 hover:bg-red-700'
-                    }`}
-                  >
-                    <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
-                    同步最近 30 期
-                  </button>
-                  <button
-                    type="button"
-                    disabled={syncing}
-                    onClick={() => handleSync(100, syncLotteryTab)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-700 text-xs font-medium hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
-                  >
-                    初始化同步最近 100 期
-                  </button>
-                </div>
+                {syncLotteryTab === 'digit' ? (
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={syncing}
+                      onClick={() => handleSync(30, 'fc3d')}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-medium hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
+                      同步福彩 3D (30期)
+                    </button>
+                    <button
+                      type="button"
+                      disabled={syncing}
+                      onClick={() => handleSync(30, 'pl3')}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-medium hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
+                    >
+                      同步排列 3 (30期)
+                    </button>
+                    <button
+                      type="button"
+                      disabled={syncing}
+                      onClick={() => handleSync(30, 'pl5')}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-medium hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
+                    >
+                      同步排列 5 (30期)
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={syncing}
+                      onClick={() => handleSync(30, syncLotteryTab)}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-white text-xs font-medium disabled:opacity-50 cursor-pointer ${
+                        syncLotteryTab === 'dlt'
+                          ? 'bg-amber-600 hover:bg-amber-700'
+                          : 'bg-red-600 hover:bg-red-700'
+                      }`}
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
+                      同步最近 30 期
+                    </button>
+                    <button
+                      type="button"
+                      disabled={syncing}
+                      onClick={() => handleSync(100, syncLotteryTab)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-700 text-xs font-medium hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
+                    >
+                      初始化同步最近 100 期
+                    </button>
+                  </div>
+                )}
                 {curLastAt && (
                   <p className="text-[11px] text-slate-500 pt-1">
                     最近自动拉取：{new Date(curLastAt).toLocaleString('zh-CN')} ·{' '}
@@ -466,7 +556,8 @@ export function SettingsModal({
                 )}
               </div>
 
-              {/* 数据源配置 */}
+              {/* 数据源配置（双色球/大乐透） */}
+              {syncLotteryTab !== 'digit' && (
               <div className="rounded-xl border border-slate-200 p-4 space-y-3">
                 <h4 className="text-sm font-semibold text-slate-800">
                   {syncLotteryTab === 'dlt' ? '超级大乐透数据源配置' : '双色球数据源配置'}
@@ -578,6 +669,7 @@ export function SettingsModal({
                   </>
                 )}
               </div>
+              )}
 
               {/* 定时拉取时间配置 */}
               <div className="rounded-xl border border-slate-200 p-4 space-y-3.5">
@@ -585,7 +677,12 @@ export function SettingsModal({
                   <div className="flex items-center gap-1.5">
                     <Clock className="w-4 h-4 text-red-600" />
                     <h4 className="text-sm font-semibold text-slate-800">
-                      {syncLotteryTab === 'dlt' ? '大乐透' : '双色球'}定时拉取计划（北京时间）
+                      {syncLotteryTab === 'dlt'
+                        ? '大乐透'
+                        : syncLotteryTab === 'digit'
+                          ? '3D / 排列3 / 排列5（每日）'
+                          : '双色球'}
+                      定时拉取计划（北京时间）
                     </h4>
                   </div>
                   <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
@@ -595,7 +692,9 @@ export function SettingsModal({
                       onChange={(e) =>
                         syncLotteryTab === 'dlt'
                           ? setDltSyncEnabled(e.target.checked)
-                          : setSyncEnabled(e.target.checked)
+                          : syncLotteryTab === 'digit'
+                            ? setDigitSyncEnabled(e.target.checked)
+                            : setSyncEnabled(e.target.checked)
                       }
                       className="w-4 h-4 accent-red-600"
                     />
@@ -603,6 +702,7 @@ export function SettingsModal({
                   </label>
                 </div>
 
+                {syncLotteryTab !== 'digit' && (
                 <div className="space-y-1.5">
                   <label className="text-xs text-slate-600 block">
                     拉取星期（{syncLotteryTab === 'dlt' ? '大乐透默认周一、周三、周六开奖' : '双色球默认周二、周四、周日开奖'}）
@@ -627,6 +727,7 @@ export function SettingsModal({
                     })}
                   </div>
                 </div>
+                )}
 
                 <div className="space-y-1.5">
                   <label className="text-xs text-slate-600 block">

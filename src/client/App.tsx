@@ -9,10 +9,16 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
+import { countDigitTicketBets, DIGIT_GAME_META, getDigitModeLabel } from '../shared/digits';
 import { countDltTicketBets, DLT_ADD_PRICE, DLT_BASE_PRICE } from '../shared/dlt';
 import { BET_UNIT_PRICE, countTicketBets } from '../shared/ssq';
 import type {
   CheckSummary,
+  DigitCheckSummary,
+  DigitDrawRecord,
+  DigitLotteryType,
+  DigitOcrResult,
+  DigitTicketEntry,
   DltCheckSummary,
   DltDrawRecord,
   DltOcrResult,
@@ -23,15 +29,21 @@ import type {
   TicketEntry,
 } from '../shared/types';
 import {
+  checkDigitTickets,
   checkDltTickets,
   checkTickets,
+  fetchDigitDraws,
   fetchDltDraws,
   fetchDraws,
+  fetchLatestDigitDraw,
   fetchLatestDltDraw,
   fetchLatestDraw,
   getAuthStatus,
 } from './api';
 import { Ball } from './components/Ball';
+import { DigitDrawBanner } from './components/DigitDrawBanner';
+import { DigitResultPanel } from './components/DigitResultPanel';
+import { DigitTicketBuilder } from './components/DigitTicketBuilder';
 import { DltDrawBanner } from './components/DltDrawBanner';
 import { DltResultPanel } from './components/DltResultPanel';
 import { DltTicketBuilder } from './components/DltTicketBuilder';
@@ -40,6 +52,18 @@ import { OcrUploader } from './components/OcrUploader';
 import { ResultPanel } from './components/ResultPanel';
 import { SettingsModal } from './components/SettingsModal';
 import { TicketBuilder } from './components/TicketBuilder';
+
+const LOTTERY_TABS: Array<{ id: LotteryType; label: string; activeClass: string }> = [
+  { id: 'ssq', label: '双色球', activeClass: 'bg-white text-red-600 shadow-sm' },
+  { id: 'dlt', label: '大乐透', activeClass: 'bg-white text-amber-700 shadow-sm' },
+  { id: 'fc3d', label: '福彩3D', activeClass: 'bg-white text-indigo-700 shadow-sm' },
+  { id: 'pl3', label: '排列3', activeClass: 'bg-white text-indigo-700 shadow-sm' },
+  { id: 'pl5', label: '排列5', activeClass: 'bg-white text-indigo-700 shadow-sm' },
+];
+
+function isDigitGame(t: LotteryType): t is DigitLotteryType {
+  return t === 'fc3d' || t === 'pl3' || t === 'pl5';
+}
 
 export default function App() {
   const [lotteryType, setLotteryType] = useState<LotteryType>('ssq');
@@ -58,6 +82,36 @@ export default function App() {
   const [dltLoadedOnce, setDltLoadedOnce] = useState(false);
   const [dltEntries, setDltEntries] = useState<DltTicketEntry[]>([]);
   const [dltSummary, setDltSummary] = useState<DltCheckSummary | null>(null);
+
+  // 每日数字彩状态（按彩种分桶）
+  const [digitDrawsMap, setDigitDrawsMap] = useState<Record<DigitLotteryType, DigitDrawRecord[]>>({
+    fc3d: [],
+    pl3: [],
+    pl5: [],
+  });
+  const [digitIssueMap, setDigitIssueMap] = useState<Record<DigitLotteryType, string>>({
+    fc3d: '',
+    pl3: '',
+    pl5: '',
+  });
+  const [digitLoadedMap, setDigitLoadedMap] = useState<Record<DigitLotteryType, boolean>>({
+    fc3d: false,
+    pl3: false,
+    pl5: false,
+  });
+  const [loadingDigit, setLoadingDigit] = useState(false);
+  const [digitEntriesMap, setDigitEntriesMap] = useState<Record<DigitLotteryType, DigitTicketEntry[]>>({
+    fc3d: [],
+    pl3: [],
+    pl5: [],
+  });
+  const [digitSummaryMap, setDigitSummaryMap] = useState<
+    Record<DigitLotteryType, DigitCheckSummary | null>
+  >({
+    fc3d: null,
+    pl3: null,
+    pl5: null,
+  });
 
   // 鉴权与通用状态
   const [adminConfigured, setAdminConfigured] = useState(false);
@@ -112,6 +166,30 @@ export default function App() {
     }
   }, []);
 
+  const loadDigitDraws = useCallback(async (game: DigitLotteryType) => {
+    setLoadingDigit(true);
+    try {
+      let { draws: list } = await fetchDigitDraws(game, 60, 0);
+      if (list.length === 0) {
+        const latestRes = await fetchLatestDigitDraw(game);
+        if (latestRes.draw) {
+          const refreshed = await fetchDigitDraws(game, 60, 0);
+          list = refreshed.draws.length > 0 ? refreshed.draws : [latestRes.draw];
+        }
+      }
+      setDigitDrawsMap((prev) => ({ ...prev, [game]: list }));
+      setDigitIssueMap((prev) => ({
+        ...prev,
+        [game]: prev[game] && list.some((d) => d.issue === prev[game]) ? prev[game] : (list[0]?.issue ?? ''),
+      }));
+      setDigitLoadedMap((prev) => ({ ...prev, [game]: true }));
+    } catch {
+      setDigitLoadedMap((prev) => ({ ...prev, [game]: true }));
+    } finally {
+      setLoadingDigit(false);
+    }
+  }, []);
+
   useEffect(() => {
     loadSsqDraws();
     getAuthStatus()
@@ -125,13 +203,22 @@ export default function App() {
   useEffect(() => {
     if (lotteryType === 'dlt' && !dltLoadedOnce) {
       loadDltDraws();
+    } else if (isDigitGame(lotteryType) && !digitLoadedMap[lotteryType]) {
+      loadDigitDraws(lotteryType);
     }
-  }, [lotteryType, dltLoadedOnce, loadDltDraws]);
+  }, [lotteryType, dltLoadedOnce, digitLoadedMap, loadDltDraws, loadDigitDraws]);
 
-  const selectedSsqDraw =
-    ssqDraws.find((d) => d.issue === selectedSsqIssue) ?? ssqDraws[0] ?? null;
-  const selectedDltDraw =
-    dltDraws.find((d) => d.issue === selectedDltIssue) ?? dltDraws[0] ?? null;
+  const isDlt = lotteryType === 'dlt';
+  const isDigit = isDigitGame(lotteryType);
+
+  const selectedSsqDraw = ssqDraws.find((d) => d.issue === selectedSsqIssue) ?? ssqDraws[0] ?? null;
+  const selectedDltDraw = dltDraws.find((d) => d.issue === selectedDltIssue) ?? dltDraws[0] ?? null;
+  const currentDigitDraws = isDigit ? digitDrawsMap[lotteryType] : [];
+  const selectedDigitDraw = isDigit
+    ? (currentDigitDraws.find((d) => d.issue === digitIssueMap[lotteryType]) ?? currentDigitDraws[0] ?? null)
+    : null;
+  const currentDigitEntries = isDigit ? digitEntriesMap[lotteryType] : [];
+  const currentDigitSummary = isDigit ? digitSummaryMap[lotteryType] : null;
 
   const handleSsqOcr = (result: OcrResult) => {
     if (result.issue && ssqDraws.some((d) => d.issue === result.issue)) {
@@ -155,11 +242,33 @@ export default function App() {
     }
   };
 
+  const handleDigitOcr = (result: DigitOcrResult) => {
+    if (!isDigit) return;
+    if (result.issue && currentDigitDraws.some((d) => d.issue === result.issue)) {
+      setDigitIssueMap((prev) => ({ ...prev, [lotteryType]: result.issue! }));
+    }
+    if (result.entries.length > 0) {
+      setDigitEntriesMap((prev) => ({
+        ...prev,
+        [lotteryType]: [...prev[lotteryType], ...result.entries],
+      }));
+      setDigitSummaryMap((prev) => ({ ...prev, [lotteryType]: null }));
+      setCheckError('');
+    }
+  };
+
   const handleCheck = async () => {
     setCheckError('');
     setChecking(true);
     try {
-      if (lotteryType === 'dlt') {
+      if (isDigit) {
+        if (currentDigitEntries.length === 0) {
+          setCheckError(`请先添加至少一组${DIGIT_GAME_META[lotteryType].name}号码`);
+          return;
+        }
+        const res = await checkDigitTickets(lotteryType, selectedDigitDraw?.issue, currentDigitEntries);
+        setDigitSummaryMap((prev) => ({ ...prev, [lotteryType]: res }));
+      } else if (isDlt) {
         if (dltEntries.length === 0) {
           setCheckError('请先添加至少一组大乐透号码或拍照识别');
           return;
@@ -181,20 +290,47 @@ export default function App() {
     }
   };
 
-  const isDlt = lotteryType === 'dlt';
-  const currentIssue = isDlt ? selectedDltDraw?.issue : selectedSsqDraw?.issue;
-  const currentCount = isDlt ? dltEntries.length : ssqEntries.length;
+  const currentGameLabel = isDigit
+    ? DIGIT_GAME_META[lotteryType].name
+    : isDlt
+      ? '超级大乐透'
+      : '双色球';
+  const currentIssue = isDigit
+    ? selectedDigitDraw?.issue
+    : isDlt
+      ? selectedDltDraw?.issue
+      : selectedSsqDraw?.issue;
+  const currentCount = isDigit
+    ? currentDigitEntries.length
+    : isDlt
+      ? dltEntries.length
+      : ssqEntries.length;
 
-  const totalPendingBets = isDlt
-    ? dltEntries.reduce((sum, e) => sum + countDltTicketBets(e) * e.multiple, 0)
-    : ssqEntries.reduce((sum, e) => sum + countTicketBets(e) * e.multiple, 0);
+  const totalPendingBets = isDigit
+    ? currentDigitEntries.reduce((sum, e) => sum + countDigitTicketBets(e) * e.multiple, 0)
+    : isDlt
+      ? dltEntries.reduce((sum, e) => sum + countDltTicketBets(e) * e.multiple, 0)
+      : ssqEntries.reduce((sum, e) => sum + countTicketBets(e) * e.multiple, 0);
 
   const totalPendingCost = isDlt
     ? dltEntries.reduce(
-        (sum, e) => sum + countDltTicketBets(e) * (e.additional ? DLT_ADD_PRICE : DLT_BASE_PRICE) * e.multiple,
+        (sum, e) =>
+          sum + countDltTicketBets(e) * (e.additional ? DLT_ADD_PRICE : DLT_BASE_PRICE) * e.multiple,
         0,
       )
     : totalPendingBets * BET_UNIT_PRICE;
+
+  const accentBtn = isDigit
+    ? 'bg-indigo-600 hover:bg-indigo-700'
+    : isDlt
+      ? 'bg-amber-600 hover:bg-amber-700'
+      : 'bg-red-600 hover:bg-red-700';
+
+  const accentBorderTab = isDigit
+    ? 'border-indigo-600 text-indigo-700 bg-white'
+    : isDlt
+      ? 'border-amber-600 text-amber-700 bg-white'
+      : 'border-red-600 text-red-600 bg-white';
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -204,9 +340,11 @@ export default function App() {
           <div className="flex items-center gap-2.5">
             <span
               className={`w-8 h-8 rounded-xl text-white font-bold flex items-center justify-center shadow-sm text-sm ${
-                isDlt
-                  ? 'bg-gradient-to-br from-amber-500 to-orange-600'
-                  : 'bg-gradient-to-br from-red-500 to-rose-600'
+                isDigit
+                  ? 'bg-gradient-to-br from-indigo-500 to-violet-600'
+                  : isDlt
+                    ? 'bg-gradient-to-br from-amber-500 to-orange-600'
+                    : 'bg-gradient-to-br from-red-500 to-rose-600'
               }`}
             >
               6L
@@ -214,63 +352,62 @@ export default function App() {
             <div>
               <h1 className="font-bold text-slate-900 leading-tight text-base">6luck 彩票查奖</h1>
               <p className="text-[11px] text-slate-500 leading-tight">
-                开奖同步 · 拍照识图 · 全玩法算奖
+                福彩 · 体彩全玩法智能查奖
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            {/* 彩种切换胶囊 */}
-            <div className="inline-flex rounded-xl bg-slate-100 p-1 text-xs font-semibold">
-              <button
-                type="button"
-                onClick={() => {
-                  setLotteryType('ssq');
-                  setCheckError('');
-                }}
-                className={`px-3 py-1.5 rounded-lg transition cursor-pointer ${
-                  !isDlt
-                    ? 'bg-white text-red-600 shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                双色球
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setLotteryType('dlt');
-                  setCheckError('');
-                }}
-                className={`px-3 py-1.5 rounded-lg transition cursor-pointer ${
-                  isDlt
-                    ? 'bg-white text-amber-700 shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                大乐透
-              </button>
-            </div>
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition cursor-pointer ${
+              authenticated
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
+                : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            {authenticated ? <ShieldCheck className="w-4 h-4" /> : <Settings className="w-4 h-4" />}
+            {authenticated ? '已登录设置' : '设置'}
+          </button>
+        </div>
 
-            <button
-              type="button"
-              onClick={() => setSettingsOpen(true)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition cursor-pointer ${
-                authenticated
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
-                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-              }`}
-            >
-              {authenticated ? <ShieldCheck className="w-4 h-4" /> : <Settings className="w-4 h-4" />}
-              <span className="hidden sm:inline">{authenticated ? '已登录设置' : '设置'}</span>
-            </button>
+        {/* 彩种导航条 */}
+        <div className="max-w-4xl mx-auto px-4 pb-2.5 overflow-x-auto">
+          <div className="inline-flex rounded-xl bg-slate-100 p-1 text-xs font-semibold gap-0.5">
+            {LOTTERY_TABS.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => {
+                  setLotteryType(tab.id);
+                  setCheckError('');
+                }}
+                className={`px-3.5 py-1.5 rounded-lg whitespace-nowrap transition cursor-pointer ${
+                  lotteryType === tab.id ? tab.activeClass : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
           </div>
         </div>
       </header>
 
       {/* 主体 */}
       <main className="flex-1 max-w-4xl w-full mx-auto px-4 py-6 space-y-6">
-        {isDlt ? (
+        {isDigit ? (
+          <DigitDrawBanner
+            lotteryType={lotteryType}
+            draws={currentDigitDraws}
+            selectedDraw={selectedDigitDraw}
+            onSelectIssue={(issue) => {
+              setDigitIssueMap((prev) => ({ ...prev, [lotteryType]: issue }));
+              setDigitSummaryMap((prev) => ({ ...prev, [lotteryType]: null }));
+            }}
+            onOpenSettings={() => setSettingsOpen(true)}
+            loading={loadingDigit}
+          />
+        ) : isDlt ? (
           <DltDrawBanner
             draws={dltDraws}
             selectedDraw={selectedDltDraw}
@@ -301,11 +438,7 @@ export default function App() {
               type="button"
               onClick={() => setActiveTab('manual')}
               className={`flex-1 py-3.5 text-sm font-semibold inline-flex items-center justify-center gap-2 border-b-2 transition cursor-pointer ${
-                activeTab === 'manual'
-                  ? isDlt
-                    ? 'border-amber-600 text-amber-700 bg-white'
-                    : 'border-red-600 text-red-600 bg-white'
-                  : 'border-transparent text-slate-500 hover:text-slate-800'
+                activeTab === 'manual' ? accentBorderTab : 'border-transparent text-slate-500 hover:text-slate-800'
               }`}
             >
               <Grid2x2 className="w-4 h-4" />
@@ -315,11 +448,7 @@ export default function App() {
               type="button"
               onClick={() => setActiveTab('ocr')}
               className={`flex-1 py-3.5 text-sm font-semibold inline-flex items-center justify-center gap-2 border-b-2 transition cursor-pointer ${
-                activeTab === 'ocr'
-                  ? isDlt
-                    ? 'border-amber-600 text-amber-700 bg-white'
-                    : 'border-red-600 text-red-600 bg-white'
-                  : 'border-transparent text-slate-500 hover:text-slate-800'
+                activeTab === 'ocr' ? accentBorderTab : 'border-transparent text-slate-500 hover:text-slate-800'
               }`}
             >
               <Camera className="w-4 h-4" />
@@ -329,7 +458,19 @@ export default function App() {
 
           <div className="p-5 sm:p-6">
             {activeTab === 'manual' ? (
-              isDlt ? (
+              isDigit ? (
+                <DigitTicketBuilder
+                  lotteryType={lotteryType}
+                  onAddEntries={(newList) => {
+                    setDigitEntriesMap((prev) => ({
+                      ...prev,
+                      [lotteryType]: [...prev[lotteryType], ...newList],
+                    }));
+                    setDigitSummaryMap((prev) => ({ ...prev, [lotteryType]: null }));
+                    setCheckError('');
+                  }}
+                />
+              ) : isDlt ? (
                 <DltTicketBuilder
                   onAddEntries={(newList) => {
                     setDltEntries((prev) => [...prev, ...newList]);
@@ -353,6 +494,7 @@ export default function App() {
                 onOpenSettings={() => setSettingsOpen(true)}
                 onRecognizedSsq={handleSsqOcr}
                 onRecognizedDlt={handleDltOcr}
+                onRecognizedDigit={handleDigitOcr}
               />
             )}
           </div>
@@ -362,8 +504,10 @@ export default function App() {
         <section className="rounded-2xl bg-white border border-slate-200 p-5 sm:p-6 shadow-sm space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-semibold text-slate-800 flex items-center gap-2">
-              <Calculator className={`w-4 h-4 ${isDlt ? 'text-amber-600' : 'text-red-600'}`} />
-              待核对号码列表（{isDlt ? '超级大乐透' : '双色球'}）
+              <Calculator
+                className={`w-4 h-4 ${isDigit ? 'text-indigo-600' : isDlt ? 'text-amber-600' : 'text-red-600'}`}
+              />
+              待核对号码列表（{currentGameLabel}）
               <span className="text-xs font-normal text-slate-500">
                 {currentCount} 组 · 共 {totalPendingBets} 注 · ¥{totalPendingCost}
               </span>
@@ -372,7 +516,10 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
-                  if (isDlt) {
+                  if (isDigit) {
+                    setDigitEntriesMap((prev) => ({ ...prev, [lotteryType]: [] }));
+                    setDigitSummaryMap((prev) => ({ ...prev, [lotteryType]: null }));
+                  } else if (isDlt) {
                     setDltEntries([]);
                     setDltSummary(null);
                   } else {
@@ -389,7 +536,82 @@ export default function App() {
 
           {currentCount === 0 ? (
             <div className="py-8 text-center text-sm text-slate-400 border border-dashed border-slate-200 rounded-xl">
-              请通过上方「手动选号」或「拍照识别」添加您的{isDlt ? '超级大乐透' : '双色球'}号码
+              请通过上方「手动选号」或「拍照识别」添加您的{currentGameLabel}号码
+            </div>
+          ) : isDigit ? (
+            <div className="space-y-2.5">
+              {currentDigitEntries.map((e, idx) => {
+                const bets = countDigitTicketBets(e);
+                const meta = DIGIT_GAME_META[lotteryType];
+                return (
+                  <div
+                    key={idx}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-50 border border-slate-200 px-3.5 py-2.5"
+                  >
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs font-mono">
+                      <span className="font-semibold text-slate-500 mr-1">#{idx + 1}</span>
+                      <span className="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-600">
+                        {getDigitModeLabel(e.mode)}
+                      </span>
+                      {e.mode === 'direct'
+                        ? e.positions.map((pos, pIdx) => (
+                            <span
+                              key={pIdx}
+                              className="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-800 border border-indigo-200"
+                            >
+                              {meta.positionLabels[pIdx]}:{pos.join('/')}
+                            </span>
+                          ))
+                        : e.positions[0].map((d) => (
+                            <span
+                              key={d}
+                              className="w-6 h-6 rounded-md bg-indigo-600 text-white inline-flex items-center justify-center font-bold"
+                            >
+                              {d}
+                            </span>
+                          ))}
+                    </div>
+
+                    <div className="flex items-center gap-2.5 ml-auto text-xs text-slate-600">
+                      <span>{bets} 注</span>
+                      <label className="inline-flex items-center gap-1">
+                        <input
+                          type="number"
+                          min={1}
+                          max={99}
+                          value={e.multiple}
+                          onChange={(ev) => {
+                            const safeMult = Math.max(1, Math.min(99, Number(ev.target.value) || 1));
+                            setDigitEntriesMap((prev) => ({
+                              ...prev,
+                              [lotteryType]: prev[lotteryType].map((item, i) =>
+                                i === idx ? { ...item, multiple: safeMult } : item,
+                              ),
+                            }));
+                            setDigitSummaryMap((prev) => ({ ...prev, [lotteryType]: null }));
+                          }}
+                          className="w-12 text-center rounded border border-slate-300 bg-white py-0.5 font-semibold text-slate-800"
+                        />
+                        倍
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDigitEntriesMap((prev) => ({
+                            ...prev,
+                            [lotteryType]: prev[lotteryType].filter((_, i) => i !== idx),
+                          }));
+                          setDigitSummaryMap((prev) => ({ ...prev, [lotteryType]: null }));
+                        }}
+                        className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
+                        title="删除此组"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           ) : isDlt ? (
             <div className="space-y-2.5">
@@ -578,21 +800,17 @@ export default function App() {
             type="button"
             disabled={checking || currentCount === 0 || !currentIssue}
             onClick={handleCheck}
-            className={`w-full py-3 rounded-xl text-white font-semibold text-sm disabled:opacity-50 transition flex items-center justify-center gap-2 shadow-sm cursor-pointer ${
-              isDlt ? 'bg-amber-600 hover:bg-amber-700' : 'bg-red-600 hover:bg-red-700'
-            }`}
+            className={`w-full py-3 rounded-xl text-white font-semibold text-sm disabled:opacity-50 transition flex items-center justify-center gap-2 shadow-sm cursor-pointer ${accentBtn}`}
           >
-            {checking ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-              <Check className="w-4 h-4" />
-            )}
-            核对{isDlt ? '大乐透' : '双色球'}第 {currentIssue || '—'} 期中奖结果
+            {checking ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+            核对{currentGameLabel}第 {currentIssue || '—'} 期中奖结果
           </button>
         </section>
 
         {/* 中奖结果面板 */}
-        {isDlt ? (
+        {isDigit ? (
+          currentDigitSummary && <DigitResultPanel summary={currentDigitSummary} />
+        ) : isDlt ? (
           dltSummary && <DltResultPanel summary={dltSummary} />
         ) : (
           ssqSummary && <ResultPanel summary={ssqSummary} />
@@ -613,6 +831,9 @@ export default function App() {
         onSynced={() => {
           loadSsqDraws();
           loadDltDraws();
+          loadDigitDraws('fc3d');
+          loadDigitDraws('pl3');
+          loadDigitDraws('pl5');
         }}
       />
     </div>

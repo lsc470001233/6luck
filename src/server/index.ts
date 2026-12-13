@@ -1,13 +1,23 @@
 import { Hono, type Context } from 'hono';
+import { calculateDigitTicketSetPrize, DIGIT_GAME_META, validateDigitTicket } from '../shared/digits';
 import { calculateDltTicketSetPrize, validateDltTicket } from '../shared/dlt';
 import { calculateTicketSetPrize, validateTicket } from '../shared/ssq';
-import type { DltTicketEntry, DrawRecord, LotteryType, TicketEntry } from '../shared/types';
+import type {
+  DigitLotteryType,
+  DigitTicketEntry,
+  DltTicketEntry,
+  DrawRecord,
+  LotteryType,
+  TicketEntry,
+} from '../shared/types';
+import { getDigitDrawByIssue, getLatestDigitDraw, listDigitDraws } from './db/digit-draws';
 import { getDltDrawByIssue, getLatestDltDraw, listDltDraws } from './db/dlt-draws';
 import { getDrawByIssue, getLatestDraw, listDraws, upsertDraws } from './db/draws';
 import {
   getInternalSettings,
   getPublicSettings,
   recordAutoSyncResult,
+  recordDigitAutoSyncResult,
   recordDltAutoSyncResult,
   updateSettings,
   type UpdateSettingsInput,
@@ -20,9 +30,15 @@ import {
   timingSafeEqual,
   verifySessionToken,
 } from './services/auth';
+import { syncDigitDrawsToDb } from './services/digit-fetcher';
 import { syncDltDrawsToDb } from './services/dlt-fetcher';
 import { syncDrawsToDb } from './services/fetcher';
-import { recognizeDltTicketImage, recognizeTicketImage, testExternalVisionApi } from './services/ocr';
+import {
+  recognizeDigitTicketImage,
+  recognizeDltTicketImage,
+  recognizeTicketImage,
+  testExternalVisionApi,
+} from './services/ocr';
 import { findMatchingSyncSlot } from './services/schedule';
 
 const app = new Hono<{ Bindings: Env }>();
@@ -32,7 +48,14 @@ function getAdminSecret(env: Env): string {
 }
 
 function parseLotteryType(raw: string | undefined): LotteryType {
-  return raw === 'dlt' ? 'dlt' : 'ssq';
+  if (raw === 'dlt' || raw === 'fc3d' || raw === 'pl3' || raw === 'pl5') {
+    return raw;
+  }
+  return 'ssq';
+}
+
+function isDigitLottery(t: LotteryType): t is DigitLotteryType {
+  return t === 'fc3d' || t === 'pl3' || t === 'pl5';
 }
 
 async function isAuthenticated(c: Context<{ Bindings: Env }>): Promise<boolean> {
@@ -63,15 +86,28 @@ app.get('/api/health', (c) => {
   return c.json({
     ok: true,
     adminConfigured: Boolean(getAdminSecret(c.env)),
-    supportedLotteries: ['ssq', 'dlt'],
+    supportedLotteries: ['ssq', 'dlt', 'fc3d', 'pl3', 'pl5'],
     timestamp: new Date().toISOString(),
   });
 });
 
-// ==================== 公开：开奖查询（支持 ?type=ssq|dlt） ====================
+// ==================== 公开：开奖查询（支持 ?type=ssq|dlt|fc3d|pl3|pl5） ====================
 app.get('/api/draws', async (c) => {
   const lotteryType = parseLotteryType(c.req.query('type'));
   const issue = c.req.query('issue')?.trim();
+  const limit = Number(c.req.query('limit') ?? 30);
+  const offset = Number(c.req.query('offset') ?? 0);
+  const safeLimit = Number.isFinite(limit) ? limit : 30;
+  const safeOffset = Number.isFinite(offset) ? offset : 0;
+
+  if (isDigitLottery(lotteryType)) {
+    if (issue) {
+      const draw = await getDigitDrawByIssue(c.env.DB, lotteryType, issue);
+      if (!draw) return c.json({ error: `未找到${DIGIT_GAME_META[lotteryType].name}第 ${issue} 期开奖记录` }, 404);
+      return c.json({ draws: [draw], total: 1 });
+    }
+    return c.json(await listDigitDraws(c.env.DB, lotteryType, safeLimit, safeOffset));
+  }
 
   if (lotteryType === 'dlt') {
     if (issue) {
@@ -79,14 +115,7 @@ app.get('/api/draws', async (c) => {
       if (!draw) return c.json({ error: `未找到大乐透第 ${issue} 期开奖记录` }, 404);
       return c.json({ draws: [draw], total: 1 });
     }
-    const limit = Number(c.req.query('limit') ?? 30);
-    const offset = Number(c.req.query('offset') ?? 0);
-    const result = await listDltDraws(
-      c.env.DB,
-      Number.isFinite(limit) ? limit : 30,
-      Number.isFinite(offset) ? offset : 0,
-    );
-    return c.json(result);
+    return c.json(await listDltDraws(c.env.DB, safeLimit, safeOffset));
   }
 
   if (issue) {
@@ -94,19 +123,24 @@ app.get('/api/draws', async (c) => {
     if (!draw) return c.json({ error: `未找到双色球第 ${issue} 期开奖记录` }, 404);
     return c.json({ draws: [draw], total: 1 });
   }
-
-  const limit = Number(c.req.query('limit') ?? 30);
-  const offset = Number(c.req.query('offset') ?? 0);
-  const result = await listDraws(
-    c.env.DB,
-    Number.isFinite(limit) ? limit : 30,
-    Number.isFinite(offset) ? offset : 0,
-  );
-  return c.json(result);
+  return c.json(await listDraws(c.env.DB, safeLimit, safeOffset));
 });
 
 app.get('/api/draws/latest', async (c) => {
   const lotteryType = parseLotteryType(c.req.query('type'));
+
+  if (isDigitLottery(lotteryType)) {
+    let latest = await getLatestDigitDraw(c.env.DB, lotteryType);
+    if (!latest) {
+      try {
+        await syncDigitDrawsToDb(c.env.DB, lotteryType, 30);
+        latest = await getLatestDigitDraw(c.env.DB, lotteryType);
+      } catch {
+        // ignore
+      }
+    }
+    return c.json({ draw: latest });
+  }
 
   if (lotteryType === 'dlt') {
     let latest = await getLatestDltDraw(c.env.DB);
@@ -116,7 +150,7 @@ app.get('/api/draws/latest', async (c) => {
         await syncDltDrawsToDb(c.env.DB, 30, settings);
         latest = await getLatestDltDraw(c.env.DB);
       } catch {
-        // 拉取失败时返回 null
+        // ignore
       }
     }
     return c.json({ draw: latest });
@@ -129,7 +163,7 @@ app.get('/api/draws/latest', async (c) => {
       await syncDrawsToDb(c.env.DB, 30, settings);
       latest = await getLatestDraw(c.env.DB);
     } catch {
-      // 拉取失败时返回 null
+      // ignore
     }
   }
   return c.json({ draw: latest });
@@ -152,54 +186,53 @@ app.post('/api/check', async (c) => {
 
   const lotteryType = parseLotteryType(body.lotteryType);
 
+  if (isDigitLottery(lotteryType)) {
+    const digitEntries = (body.entries as DigitTicketEntry[]).map((e) => ({
+      ...e,
+      lotteryType,
+    }));
+    for (let i = 0; i < digitEntries.length; i++) {
+      const err = validateDigitTicket(digitEntries[i]);
+      if (err) return c.json({ error: `第 ${i + 1} 组号码有误：${err}` }, 400);
+    }
+    const draw = body.issue
+      ? await getDigitDrawByIssue(c.env.DB, lotteryType, body.issue)
+      : await getLatestDigitDraw(c.env.DB, lotteryType);
+    if (!draw) {
+      return c.json(
+        { error: `暂无${DIGIT_GAME_META[lotteryType].name}开奖数据，请先同步` },
+        404,
+      );
+    }
+    return c.json(calculateDigitTicketSetPrize(digitEntries, draw));
+  }
+
   if (lotteryType === 'dlt') {
     const dltEntries = body.entries as DltTicketEntry[];
     for (let i = 0; i < dltEntries.length; i++) {
       const err = validateDltTicket(dltEntries[i]);
       if (err) return c.json({ error: `第 ${i + 1} 组号码有误：${err}` }, 400);
     }
-
     const draw = body.issue
       ? await getDltDrawByIssue(c.env.DB, body.issue)
       : await getLatestDltDraw(c.env.DB);
-
     if (!draw) {
-      return c.json(
-        {
-          error: body.issue
-            ? `未找到大乐透第 ${body.issue} 期开奖数据，请先同步历史开奖`
-            : '暂无大乐透开奖数据，请先在管理设置中同步开奖信息',
-        },
-        404,
-      );
+      return c.json({ error: '暂无大乐透开奖数据，请先同步历史开奖' }, 404);
     }
-
     return c.json(calculateDltTicketSetPrize(dltEntries, draw));
   }
 
   const ssqEntries = body.entries as TicketEntry[];
   for (let i = 0; i < ssqEntries.length; i++) {
     const err = validateTicket(ssqEntries[i]);
-    if (err) {
-      return c.json({ error: `第 ${i + 1} 组号码有误：${err}` }, 400);
-    }
+    if (err) return c.json({ error: `第 ${i + 1} 组号码有误：${err}` }, 400);
   }
-
   const draw = body.issue
     ? await getDrawByIssue(c.env.DB, body.issue)
     : await getLatestDraw(c.env.DB);
-
   if (!draw) {
-    return c.json(
-      {
-        error: body.issue
-          ? `未找到双色球第 ${body.issue} 期开奖数据，请先同步历史开奖`
-          : '暂无双色球开奖数据，请先在管理设置中同步开奖信息',
-      },
-      404,
-    );
+    return c.json({ error: '暂无双色球开奖数据，请先同步历史开奖' }, 404);
   }
-
   return c.json(calculateTicketSetPrize(ssqEntries, draw));
 });
 
@@ -212,9 +245,7 @@ app.get('/api/auth/status', async (c) => {
 
 app.post('/api/auth/login', async (c) => {
   const secret = getAdminSecret(c.env);
-  if (!secret) {
-    return c.json({ error: '服务端未配置 ADMIN_PASSWORD 环境变量' }, 503);
-  }
+  if (!secret) return c.json({ error: '服务端未配置 ADMIN_PASSWORD 环境变量' }, 503);
 
   const body = (await c.req.json().catch(() => null)) as { password?: string } | null;
   const password = body?.password ?? '';
@@ -251,9 +282,7 @@ app.get('/api/settings', requireAdmin, async (c) => {
 
 app.put('/api/settings', requireAdmin, async (c) => {
   const body = (await c.req.json().catch(() => null)) as UpdateSettingsInput | null;
-  if (!body) {
-    return c.json({ error: '无效的请求参数' }, 400);
-  }
+  if (!body) return c.json({ error: '无效的请求参数' }, 400);
   const settings = await updateSettings(c.env.DB, getAdminSecret(c.env), body);
   return c.json({ settings });
 });
@@ -285,8 +314,9 @@ app.post('/api/ocr', requireAdmin, async (c) => {
   const settings = await getInternalSettings(c.env.DB, getAdminSecret(c.env));
 
   try {
-    const result =
-      lotteryType === 'dlt'
+    const result = isDigitLottery(lotteryType)
+      ? await recognizeDigitTicketImage(c.env.AI, settings, lotteryType, imageBytes, mimeType)
+      : lotteryType === 'dlt'
         ? await recognizeDltTicketImage(c.env.AI, settings, imageBytes, mimeType)
         : await recognizeTicketImage(c.env.AI, settings, imageBytes, mimeType);
     return c.json(result);
@@ -309,8 +339,9 @@ app.post('/api/sync', requireAdmin, async (c) => {
   const count = Number.isFinite(body.count) ? Number(body.count) : settings.syncFetchCount;
 
   try {
-    const result =
-      lotteryType === 'dlt'
+    const result = isDigitLottery(lotteryType)
+      ? await syncDigitDrawsToDb(c.env.DB, lotteryType, count)
+      : lotteryType === 'dlt'
         ? await syncDltDrawsToDb(c.env.DB, count, settings)
         : await syncDrawsToDb(c.env.DB, count, settings);
     return c.json(result);
@@ -354,7 +385,6 @@ app.post('/api/draws/manual', requireAdmin, async (c) => {
   return c.json({ ok: true, draw: record });
 });
 
-// 其余非 /api 请求交由静态资源（SPA）处理
 app.all('*', async (c) => {
   if (c.env.ASSETS) {
     return c.env.ASSETS.fetch(c.req.raw);
@@ -389,7 +419,6 @@ export default {
           } catch (err) {
             const msg = err instanceof Error ? err.message : String(err);
             await recordAutoSyncResult(env.DB, ssqSlot, `失败: ${msg.slice(0, 160)}`);
-            console.error('[6luck cron ssq] failed:', err);
           }
         }
 
@@ -412,8 +441,28 @@ export default {
           } catch (err) {
             const msg = err instanceof Error ? err.message : String(err);
             await recordDltAutoSyncResult(env.DB, dltSlot, `失败: ${msg.slice(0, 160)}`);
-            console.error('[6luck cron dlt] failed:', err);
           }
+        }
+
+        // 3) 每日数字彩（福彩3D / 排列3 / 排列5）每天自动拉取
+        const digitSlot = findMatchingSyncSlot(
+          now,
+          settings.digitSyncEnabled,
+          [0, 1, 2, 3, 4, 5, 6],
+          settings.digitSyncTimes,
+          settings.digitLastAutoSyncSlot,
+        );
+        if (digitSlot) {
+          const summaryParts: string[] = [];
+          for (const game of ['fc3d', 'pl3', 'pl5'] as DigitLotteryType[]) {
+            try {
+              const r = await syncDigitDrawsToDb(env.DB, game, settings.syncFetchCount);
+              summaryParts.push(`${game}:${r.latestIssue}`);
+            } catch {
+              summaryParts.push(`${game}:失败`);
+            }
+          }
+          await recordDigitAutoSyncResult(env.DB, digitSlot, summaryParts.join(' | '));
         }
       })(),
     );

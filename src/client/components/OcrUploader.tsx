@@ -1,7 +1,14 @@
 import { Camera, Loader2, Lock, Sparkles, Upload } from 'lucide-react';
 import { useRef, useState } from 'react';
-import type { DltOcrResult, LotteryType, OcrResult } from '../../shared/types';
-import { ocrDltTicketImage, ocrTicketImage } from '../api';
+import { DIGIT_GAME_META } from '../../shared/digits';
+import type {
+  DigitLotteryType,
+  DigitOcrResult,
+  DltOcrResult,
+  LotteryType,
+  OcrResult,
+} from '../../shared/types';
+import { ocrDigitTicketImage, ocrDltTicketImage, ocrTicketImage } from '../api';
 
 interface OcrUploaderProps {
   lotteryType: LotteryType;
@@ -9,6 +16,7 @@ interface OcrUploaderProps {
   onOpenSettings: () => void;
   onRecognizedSsq: (result: OcrResult) => void;
   onRecognizedDlt: (result: DltOcrResult) => void;
+  onRecognizedDigit?: (result: DigitOcrResult) => void;
 }
 
 export function OcrUploader({
@@ -17,6 +25,7 @@ export function OcrUploader({
   onOpenSettings,
   onRecognizedSsq,
   onRecognizedDlt,
+  onRecognizedDigit,
 }: OcrUploaderProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
@@ -31,7 +40,12 @@ export function OcrUploader({
     warnings: string[];
   } | null>(null);
 
-  const lotteryLabel = lotteryType === 'dlt' ? '超级大乐透' : '双色球';
+  const isDigit = lotteryType === 'fc3d' || lotteryType === 'pl3' || lotteryType === 'pl5';
+  const lotteryLabel = isDigit
+    ? DIGIT_GAME_META[lotteryType as DigitLotteryType].name
+    : lotteryType === 'dlt'
+      ? '超级大乐透'
+      : '双色球';
 
   const handleFileChange = async (file: File | undefined) => {
     if (!file) return;
@@ -43,7 +57,18 @@ export function OcrUploader({
 
     setLoading(true);
     try {
-      if (lotteryType === 'dlt') {
+      if (isDigit) {
+        const res = await ocrDigitTicketImage(file, lotteryType as DigitLotteryType);
+        setLastSummary({
+          engineUsed: res.engineUsed,
+          fallbackUsed: res.fallbackUsed,
+          issue: res.issue,
+          count: res.entries.length,
+          notes: res.notes,
+          warnings: res.warnings,
+        });
+        onRecognizedDigit?.(res);
+      } else if (lotteryType === 'dlt') {
         const res = await ocrDltTicketImage(file);
         setLastSummary({
           engineUsed: res.engineUsed,

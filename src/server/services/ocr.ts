@@ -1,6 +1,16 @@
+import { DIGIT_GAME_META, validateDigitTicket } from '../../shared/digits';
 import { validateDltTicket } from '../../shared/dlt';
 import { validateTicket } from '../../shared/ssq';
-import type { DltOcrResult, DltTicketEntry, OcrResult, TicketEntry } from '../../shared/types';
+import type {
+  DigitLotteryType,
+  DigitOcrResult,
+  DigitPlayMode,
+  DigitTicketEntry,
+  DltOcrResult,
+  DltTicketEntry,
+  OcrResult,
+  TicketEntry,
+} from '../../shared/types';
 import type { InternalSettings } from '../db/settings';
 
 const OCR_SYSTEM_PROMPT = `你是一个专业的中国福利彩票“双色球”票面识别助手。
@@ -493,6 +503,159 @@ export async function recognizeDltTicketImage(
       const parsed = parseDltOcrResponse(rawText);
       if (parsed.entries.length === 0 && i < plan.length - 1) {
         errors.push(`${engine} 未识别出有效大乐透号码，已自动回退`);
+        continue;
+      }
+
+      return {
+        ...parsed,
+        warnings: [...errors, ...parsed.warnings],
+        engineUsed: engine,
+        fallbackUsed: i > 0,
+      };
+    } catch (err) {
+      errors.push(`${engine} 识别失败: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  throw new Error(errors.join('；'));
+}
+
+function buildDigitOcrPrompt(lotteryType: DigitLotteryType): string {
+  const meta = DIGIT_GAME_META[lotteryType];
+  return `你是一个专业的中国彩票“${meta.name}”票面识别助手。
+请仔细识别图片中的${meta.name}彩票信息，并严格仅输出一个 JSON 对象，不要包含额外解释。
+
+JSON 结构：
+{
+  "issue": "期号字符串，如 2026332 或 26332；无法识别时为 null",
+  "entries": [
+    ${
+      meta.length === 3
+        ? `// 直选示例（3个位置，每个位置是 0-9 的数字数组）：
+    { "mode": "direct", "positions": [[9], [5], [7]], "multiple": 1 },
+    // 组选三/组选六示例（positions 仅含1个数组）：
+    { "mode": "group3", "positions": [[5, 8]], "multiple": 1 },
+    { "mode": "group6", "positions": [[1, 5, 8]], "multiple": 1 }`
+        : `// 排列5直选示例（5个位置，每个位置是 0-9 的数字数组）：
+    { "mode": "direct", "positions": [[9], [5], [7], [1], [5]], "multiple": 1 }`
+    }
+  ],
+  "notes": "如有模糊或不确定的数字请简要说明，否则为空字符串"
+}`;
+}
+
+export function parseDigitOcrResponse(
+  rawText: string,
+  lotteryType: DigitLotteryType,
+): {
+  issue: string | null;
+  entries: DigitTicketEntry[];
+  notes: string;
+  warnings: string[];
+} {
+  const meta = DIGIT_GAME_META[lotteryType];
+  const warnings: string[] = [];
+  let parsed: RawOcrPayload;
+  try {
+    parsed = JSON.parse(extractJsonString(rawText)) as RawOcrPayload;
+  } catch {
+    throw new Error('视觉模型返回结果无法解析为 JSON');
+  }
+
+  const issue = normalizeIssue(parsed.issue);
+  const notes = typeof parsed.notes === 'string' ? parsed.notes.trim() : '';
+  const entries: DigitTicketEntry[] = [];
+
+  if (!Array.isArray(parsed.entries)) {
+    warnings.push(`未在识别结果中找到${meta.name}号码列表`);
+    return { issue, entries, notes, warnings };
+  }
+
+  parsed.entries.forEach((rawItem, idx) => {
+    if (!rawItem || typeof rawItem !== 'object') return;
+    const item = rawItem as Record<string, unknown>;
+    const rawMult = Number(item.multiple ?? 1);
+    const multiple = Number.isInteger(rawMult) && rawMult >= 1 && rawMult <= 99 ? rawMult : 1;
+
+    const rawMode = String(item.mode ?? 'direct').toLowerCase();
+    const mode: DigitPlayMode =
+      meta.supportsGroup && (rawMode === 'group3' || rawMode === 'group6') ? rawMode : 'direct';
+
+    let positions: number[][] = [];
+    if (Array.isArray(item.positions)) {
+      positions = item.positions.map((p) =>
+        Array.isArray(p) ? toIntArray(p) : toIntArray([p]),
+      );
+    } else if (Array.isArray(item.digits)) {
+      const ds = item.digits.map((d) => Number(String(d).trim())).filter((n) => Number.isInteger(n) && n >= 0 && n <= 9);
+      positions = mode === 'direct' ? ds.map((d) => [d]) : [Array.from(new Set(ds)).sort((a, b) => a - b)];
+    }
+
+    const entry: DigitTicketEntry = { lotteryType, mode, positions, multiple };
+    const err = validateDigitTicket(entry);
+    if (err) {
+      warnings.push(`第 ${idx + 1} 注识别异常（${err}），已跳过`);
+      return;
+    }
+    entries.push(entry);
+  });
+
+  return { issue, entries, notes, warnings };
+}
+
+export async function recognizeDigitTicketImage(
+  ai: Ai,
+  settings: InternalSettings,
+  lotteryType: DigitLotteryType,
+  imageBytes: Uint8Array,
+  mimeType: string,
+): Promise<DigitOcrResult> {
+  const meta = DIGIT_GAME_META[lotteryType];
+  const hasExternal = Boolean(
+    settings.externalApiBaseUrl && settings.externalApiKey && settings.externalApiModel,
+  );
+
+  type Engine = 'workers_ai' | 'external';
+  let plan: Engine[] = [];
+
+  if (!hasExternal) {
+    if (settings.ocrPriority === 'external_only') {
+      throw new Error('当前设置为“仅使用外部 API”，但尚未完整配置外部 API 参数');
+    }
+    plan = ['workers_ai'];
+  } else {
+    switch (settings.ocrPriority) {
+      case 'external_first':
+        plan = ['external', 'workers_ai'];
+        break;
+      case 'workers_ai_only':
+        plan = ['workers_ai'];
+        break;
+      case 'external_only':
+        plan = ['external'];
+        break;
+      case 'workers_ai_first':
+      default:
+        plan = ['workers_ai', 'external'];
+        break;
+    }
+  }
+
+  const systemPrompt = buildDigitOcrPrompt(lotteryType);
+  const userPrompt = `请识别这张${meta.name}彩票票面的期号、玩法、倍数和全部数字号码，并严格返回 JSON。`;
+  const errors: string[] = [];
+
+  for (let i = 0; i < plan.length; i++) {
+    const engine = plan[i];
+    try {
+      const rawText =
+        engine === 'workers_ai'
+          ? await runWorkersAiOcr(ai, settings.workersAiModel, imageBytes, mimeType, systemPrompt, userPrompt)
+          : await runExternalVisionOcr(settings, imageBytes, mimeType, systemPrompt, userPrompt);
+
+      const parsed = parseDigitOcrResponse(rawText, lotteryType);
+      if (parsed.entries.length === 0 && i < plan.length - 1) {
+        errors.push(`${engine} 未识别出有效${meta.name}号码，已自动回退`);
         continue;
       }
 

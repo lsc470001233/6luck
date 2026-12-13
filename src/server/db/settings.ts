@@ -20,6 +20,7 @@ export const DEFAULT_DLT_500_URL =
   'https://datachart.500.com/dlt/history/newinc/history.php?limit={count}&sort=0';
 export const DEFAULT_DLT_SYNC_DAYS = [1, 3, 6]; // 大乐透：周一、周三、周六
 export const DEFAULT_DLT_SYNC_TIMES = ['21:45', '22:15', '22:45'];
+export const DEFAULT_DIGIT_SYNC_TIMES = ['21:35', '22:05']; // 每日数字彩：每天拉取
 
 export interface InternalSettings {
   ocrPriority: OcrPriority;
@@ -48,6 +49,11 @@ export interface InternalSettings {
   dltLastAutoSyncSlot: string;
   dltLastAutoSyncAt: string;
   dltLastAutoSyncStatus: string;
+  digitSyncEnabled: boolean;
+  digitSyncTimes: string[];
+  digitLastAutoSyncSlot: string;
+  digitLastAutoSyncAt: string;
+  digitLastAutoSyncStatus: string;
   updatedAt: string;
 }
 
@@ -79,6 +85,11 @@ interface SettingsRow {
   dlt_last_auto_sync_slot?: string;
   dlt_last_auto_sync_at?: string;
   dlt_last_auto_sync_status?: string;
+  digit_sync_enabled?: number;
+  digit_sync_times?: string;
+  digit_last_auto_sync_slot?: string;
+  digit_last_auto_sync_at?: string;
+  digit_last_auto_sync_status?: string;
   updated_at: string;
 }
 
@@ -195,6 +206,11 @@ export async function getInternalSettings(
       dltLastAutoSyncSlot: '',
       dltLastAutoSyncAt: '',
       dltLastAutoSyncStatus: '',
+      digitSyncEnabled: true,
+      digitSyncTimes: [...DEFAULT_DIGIT_SYNC_TIMES],
+      digitLastAutoSyncSlot: '',
+      digitLastAutoSyncAt: '',
+      digitLastAutoSyncStatus: '',
       updatedAt: '',
     };
   }
@@ -233,6 +249,11 @@ export async function getInternalSettings(
     dltLastAutoSyncSlot: row.dlt_last_auto_sync_slot || '',
     dltLastAutoSyncAt: row.dlt_last_auto_sync_at || '',
     dltLastAutoSyncStatus: row.dlt_last_auto_sync_status || '',
+    digitSyncEnabled: row.digit_sync_enabled === undefined ? true : Boolean(row.digit_sync_enabled),
+    digitSyncTimes: sanitizeSyncTimes(parseJsonArray(row.digit_sync_times), DEFAULT_DIGIT_SYNC_TIMES),
+    digitLastAutoSyncSlot: row.digit_last_auto_sync_slot || '',
+    digitLastAutoSyncAt: row.digit_last_auto_sync_at || '',
+    digitLastAutoSyncStatus: row.digit_last_auto_sync_status || '',
     updatedAt: row.updated_at || '',
   };
 }
@@ -268,6 +289,10 @@ export async function getPublicSettings(
     dltSyncTimes: s.dltSyncTimes,
     dltLastAutoSyncAt: s.dltLastAutoSyncAt,
     dltLastAutoSyncStatus: s.dltLastAutoSyncStatus,
+    digitSyncEnabled: s.digitSyncEnabled,
+    digitSyncTimes: s.digitSyncTimes,
+    digitLastAutoSyncAt: s.digitLastAutoSyncAt,
+    digitLastAutoSyncStatus: s.digitLastAutoSyncStatus,
     updatedAt: s.updatedAt,
   };
 }
@@ -294,6 +319,8 @@ export interface UpdateSettingsInput {
   dltSyncCustomUrl?: string;
   dltSyncDays?: number[];
   dltSyncTimes?: string[];
+  digitSyncEnabled?: boolean;
+  digitSyncTimes?: string[];
 }
 
 export async function updateSettings(
@@ -334,6 +361,8 @@ export async function updateSettings(
   const dltSyncCustomUrl = (input.dltSyncCustomUrl ?? current.dltSyncCustomUrl).trim();
   const dltSyncDays = input.dltSyncDays !== undefined ? sanitizeSyncDays(input.dltSyncDays, DEFAULT_DLT_SYNC_DAYS) : current.dltSyncDays;
   const dltSyncTimes = input.dltSyncTimes !== undefined ? sanitizeSyncTimes(input.dltSyncTimes, DEFAULT_DLT_SYNC_TIMES) : current.dltSyncTimes;
+  const digitSyncEnabled = typeof input.digitSyncEnabled === 'boolean' ? input.digitSyncEnabled : current.digitSyncEnabled;
+  const digitSyncTimes = input.digitSyncTimes !== undefined ? sanitizeSyncTimes(input.digitSyncTimes, DEFAULT_DIGIT_SYNC_TIMES) : current.digitSyncTimes;
 
   const encryptedKey = finalKey && adminSecret ? await encryptSecret(finalKey, adminSecret) : '';
   const updatedAt = new Date().toISOString();
@@ -349,8 +378,10 @@ export async function updateSettings(
         dlt_sync_enabled, dlt_sync_source_priority, dlt_sync_sporttery_url, dlt_sync_backup500_url, dlt_sync_custom_url,
         dlt_sync_days, dlt_sync_times,
         dlt_last_auto_sync_slot, dlt_last_auto_sync_at, dlt_last_auto_sync_status,
+        digit_sync_enabled, digit_sync_times,
+        digit_last_auto_sync_slot, digit_last_auto_sync_at, digit_last_auto_sync_status,
         updated_at
-      ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         ocr_priority = excluded.ocr_priority,
         workers_ai_model = excluded.workers_ai_model,
@@ -372,6 +403,8 @@ export async function updateSettings(
         dlt_sync_custom_url = excluded.dlt_sync_custom_url,
         dlt_sync_days = excluded.dlt_sync_days,
         dlt_sync_times = excluded.dlt_sync_times,
+        digit_sync_enabled = excluded.digit_sync_enabled,
+        digit_sync_times = excluded.digit_sync_times,
         updated_at = excluded.updated_at`,
     )
     .bind(
@@ -401,6 +434,11 @@ export async function updateSettings(
       current.dltLastAutoSyncSlot,
       current.dltLastAutoSyncAt,
       current.dltLastAutoSyncStatus,
+      digitSyncEnabled ? 1 : 0,
+      JSON.stringify(digitSyncTimes),
+      current.digitLastAutoSyncSlot,
+      current.digitLastAutoSyncAt,
+      current.digitLastAutoSyncStatus,
       updatedAt,
     )
     .run();
@@ -431,6 +469,10 @@ export async function updateSettings(
     dltSyncTimes,
     dltLastAutoSyncAt: current.dltLastAutoSyncAt,
     dltLastAutoSyncStatus: current.dltLastAutoSyncStatus,
+    digitSyncEnabled,
+    digitSyncTimes,
+    digitLastAutoSyncAt: current.digitLastAutoSyncAt,
+    digitLastAutoSyncStatus: current.digitLastAutoSyncStatus,
     updatedAt,
   };
 }
@@ -468,6 +510,25 @@ export async function recordDltAutoSyncResult(
          dlt_last_auto_sync_slot = excluded.dlt_last_auto_sync_slot,
          dlt_last_auto_sync_at = excluded.dlt_last_auto_sync_at,
          dlt_last_auto_sync_status = excluded.dlt_last_auto_sync_status`,
+    )
+    .bind(slotKey, now, status, now)
+    .run();
+}
+
+export async function recordDigitAutoSyncResult(
+  db: D1Database,
+  slotKey: string,
+  status: string,
+): Promise<void> {
+  const now = new Date().toISOString();
+  await db
+    .prepare(
+      `INSERT INTO app_settings (id, digit_last_auto_sync_slot, digit_last_auto_sync_at, digit_last_auto_sync_status, updated_at)
+       VALUES (1, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         digit_last_auto_sync_slot = excluded.digit_last_auto_sync_slot,
+         digit_last_auto_sync_at = excluded.digit_last_auto_sync_at,
+         digit_last_auto_sync_status = excluded.digit_last_auto_sync_status`,
     )
     .bind(slotKey, now, status, now)
     .run();

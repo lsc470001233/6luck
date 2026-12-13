@@ -1,4 +1,5 @@
-export type LotteryType = 'ssq' | 'dlt';
+export type LotteryType = 'ssq' | 'dlt' | 'fc3d' | 'pl3' | 'pl5';
+export type DigitLotteryType = 'fc3d' | 'pl3' | 'pl5';
 
 export interface DrawRecord {
   issue: string;
@@ -133,6 +134,10 @@ export interface PublicSettings {
   dltSyncTimes: string[];
   dltLastAutoSyncAt: string;
   dltLastAutoSyncStatus: string;
+  digitSyncEnabled: boolean;
+  digitSyncTimes: string[];
+  digitLastAutoSyncAt: string;
+  digitLastAutoSyncStatus: string;
   updatedAt: string;
 }
 
@@ -244,6 +249,67 @@ export interface DltCheckSummary {
 export interface DltOcrResult {
   issue: string | null;
   entries: DltTicketEntry[];
+  notes: string;
+  warnings: string[];
+  engineUsed: 'workers_ai' | 'external';
+  fallbackUsed: boolean;
+}
+
+// ==================== 每日数字彩（福彩3D / 排列3 / 排列5）类型 ====================
+
+export interface DigitDrawRecord {
+  lotteryType: DigitLotteryType;
+  issue: string;
+  drawDate: string;
+  digits: number[];          // 3 位（fc3d/pl3）或 5 位（pl5），每位 0..9
+  sales: number;
+  source: string;
+  updatedAt: string;
+}
+
+export type DigitPlayMode = 'direct' | 'group3' | 'group6';
+
+export interface DigitTicketEntry {
+  lotteryType: DigitLotteryType;
+  mode: DigitPlayMode;
+  /**
+   * direct 模式：按位二维数组（3 位或 5 位），每位 1..10 个 0..9 数字，例如 [[9], [5,6], [7]]
+   * group3 / group6 模式（仅 fc3d/pl3）：positions[0] 存放所选数字集合（0..9 去重），
+   *   - group3：选 2..10 个数字，注数 = n*(n-1)（每位出现两次/一次组合），单注 346 元
+   *   - group6：选 3..10 个数字，注数 = C(n,3)，单注 173 元
+   */
+  positions: number[][];
+  multiple: number;
+}
+
+export interface DigitEntryCheckResult {
+  entry: DigitTicketEntry;
+  bets: number;
+  cost: number;
+  prizeLabel: string;
+  winCount: number;          // 总中奖注数（含倍数）
+  unitPrize: number;
+  unitTax: number;
+  grossAmount: number;
+  taxAmount: number;
+  netAmount: number;
+  isWinner: boolean;
+}
+
+export interface DigitCheckSummary {
+  draw: DigitDrawRecord;
+  entries: DigitEntryCheckResult[];
+  totalBets: number;
+  totalCost: number;
+  totalGross: number;
+  totalTax: number;
+  totalNet: number;
+  isWinner: boolean;
+}
+
+export interface DigitOcrResult {
+  issue: string | null;
+  entries: DigitTicketEntry[];
   notes: string;
   warnings: string[];
   engineUsed: 'workers_ai' | 'external';
