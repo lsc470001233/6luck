@@ -20,6 +20,7 @@ import type {
   MultiIssueCheckSummary,
   NotifyChannelType,
   OcrPriority,
+  OcrQuotaStatus,
   OcrResult,
   PublicSettings,
   SyncSourcePriority,
@@ -189,6 +190,7 @@ export async function saveSettings(payload: {
   notifyTarget?: string;
   clearNotifyTarget?: boolean;
   notifyExtra?: string;
+  guestOcrDailyLimit?: number;
 }): Promise<{ settings: PublicSettings }> {
   return requestJson('/api/settings', {
     method: 'PUT',
@@ -211,6 +213,18 @@ export async function testNotifyChannel(): Promise<{ ok: boolean; message: strin
     credentials: 'include',
   });
   return (await res.json()) as { ok: boolean; message: string };
+}
+
+export async function agreeWorkersAi(): Promise<{ ok: boolean; message: string }> {
+  const res = await fetch('/api/settings/agree-workers-ai', {
+    method: 'POST',
+    credentials: 'include',
+  });
+  return (await res.json()) as { ok: boolean; message: string };
+}
+
+export async function fetchOcrQuota(): Promise<OcrQuotaStatus> {
+  return requestJson('/api/ocr/quota');
 }
 
 export async function syncDraws(

@@ -146,7 +146,16 @@ export interface PublicSettings {
   hasNotifyTarget: boolean;
   notifyTargetMasked: string;
   notifyExtra: string;
+  guestOcrDailyLimit: number;
   updatedAt: string;
+}
+
+export interface OcrQuotaStatus {
+  isAdmin: boolean;
+  guestDailyLimit: number;
+  used: number;
+  remaining: number | null; // null 表示管理员不限次数
+  allowed: boolean;
 }
 
 export interface OcrResult {

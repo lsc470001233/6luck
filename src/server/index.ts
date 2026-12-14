@@ -17,6 +17,7 @@ import { getDigitDrawByIssue, getLatestDigitDraw, listDigitDraws } from './db/di
 import { getDltDrawByIssue, getLatestDltDraw, listDltDraws } from './db/dlt-draws';
 import { getDrawByIssue, getLatestDraw, listDraws, upsertDraws } from './db/draws';
 import { getExtDrawByIssue, getLatestExtDraw, listExtDraws } from './db/ext-draws';
+import { getClientIp, getGuestOcrUsage, hashClientIp, incrementGuestOcrUsage } from './db/ocr-quota';
 import {
   getInternalSettings,
   getPublicSettings,
@@ -41,13 +42,14 @@ import { syncExtDrawsToDb } from './services/ext-fetcher';
 import { syncDrawsToDb } from './services/fetcher';
 import { sendDrawNotification } from './services/notify';
 import {
+  agreeWorkersAiLicense,
   recognizeDigitTicketImage,
   recognizeDltTicketImage,
   recognizeExtTicketImage,
   recognizeTicketImage,
   testExternalVisionApi,
 } from './services/ocr';
-import { findMatchingSyncSlot } from './services/schedule';
+import { findMatchingSyncSlot, getBeijingTimeParts } from './services/schedule';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -471,8 +473,65 @@ app.post('/api/settings/test-notify', requireAdmin, async (c) => {
   return c.json(result, result.ok ? 200 : 400);
 });
 
-// ==================== 受保护：双引擎彩票识图（OCR） ====================
-app.post('/api/ocr', requireAdmin, async (c) => {
+app.post('/api/settings/agree-workers-ai', requireAdmin, async (c) => {
+  const internal = await getInternalSettings(c.env.DB, getAdminSecret(c.env));
+  const result = await agreeWorkersAiLicense(c.env.AI, internal.workersAiModel);
+  return c.json(result, result.ok ? 200 : 400);
+});
+
+// ==================== 公开：查询当前访客/管理员识图配额 ====================
+app.get('/api/ocr/quota', async (c) => {
+  const isAdmin = await isAuthenticated(c);
+  const settings = await getInternalSettings(c.env.DB, getAdminSecret(c.env));
+
+  if (isAdmin) {
+    return c.json({
+      isAdmin: true,
+      guestDailyLimit: settings.guestOcrDailyLimit,
+      used: 0,
+      remaining: null,
+      allowed: true,
+    });
+  }
+
+  const dayKey = getBeijingTimeParts(new Date()).dateStr;
+  const ipHash = await hashClientIp(getClientIp(c.req.raw));
+  const used = await getGuestOcrUsage(c.env.DB, ipHash, dayKey);
+  const remaining = Math.max(0, settings.guestOcrDailyLimit - used);
+
+  return c.json({
+    isAdmin: false,
+    guestDailyLimit: settings.guestOcrDailyLimit,
+    used,
+    remaining,
+    allowed: settings.guestOcrDailyLimit > 0 && remaining > 0,
+  });
+});
+
+// ==================== 双引擎彩票识图（管理员不限次；路人按 IP 每日限次） ====================
+app.post('/api/ocr', async (c) => {
+  const isAdmin = await isAuthenticated(c);
+  const settings = await getInternalSettings(c.env.DB, getAdminSecret(c.env));
+
+  let dayKey = '';
+  let ipHash = '';
+  if (!isAdmin) {
+    if (settings.guestOcrDailyLimit <= 0) {
+      return c.json({ error: '当前未开放游客拍照识图，请登录管理员账号使用' }, 401);
+    }
+    dayKey = getBeijingTimeParts(new Date()).dateStr;
+    ipHash = await hashClientIp(getClientIp(c.req.raw));
+    const used = await getGuestOcrUsage(c.env.DB, ipHash, dayKey);
+    if (used >= settings.guestOcrDailyLimit) {
+      return c.json(
+        {
+          error: `今日免费拍照识图次数已用完（${settings.guestOcrDailyLimit} 次/天），请明天零点后再试，或登录管理员不限次数`,
+        },
+        429,
+      );
+    }
+  }
+
   const formData = await c.req.formData().catch(() => null);
   const file = formData?.get('image');
   const lotteryType = parseLotteryType(String(formData?.get('lotteryType') ?? 'ssq'));
@@ -489,7 +548,6 @@ app.post('/api/ocr', requireAdmin, async (c) => {
   }
 
   const imageBytes = new Uint8Array(await file.arrayBuffer());
-  const settings = await getInternalSettings(c.env.DB, getAdminSecret(c.env));
 
   try {
     const result = isExtLottery(lotteryType)
@@ -499,6 +557,10 @@ app.post('/api/ocr', requireAdmin, async (c) => {
         : lotteryType === 'dlt'
           ? await recognizeDltTicketImage(c.env.AI, settings, imageBytes, mimeType)
           : await recognizeTicketImage(c.env.AI, settings, imageBytes, mimeType);
+
+    if (!isAdmin && ipHash && dayKey) {
+      await incrementGuestOcrUsage(c.env.DB, ipHash, dayKey);
+    }
     return c.json(result);
   } catch (err) {
     return c.json(

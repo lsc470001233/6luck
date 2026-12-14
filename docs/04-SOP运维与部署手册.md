@@ -78,6 +78,7 @@ git push -u origin main
 | 修改了 `ADMIN_PASSWORD` 后外部 API Key 无法解密 | D1 中的 `external_api_key_enc` 是用旧密码派生的密钥加密的 | 用新密码登录后，在「设置 → 识图双引擎」重新填写一次外部 API Key 并保存 |
 | `git push` 提示 `rejected (fetch first)` | 远端 GitHub 有网页端直接编辑产生的提交（如修改 `wrangler.jsonc`） | 执行 `git pull --rebase --autostash origin main && git push`；若确定以本地为准，确认本地 `database_id` 正确后用 `git push --force origin main` |
 | 某期开奖全数据源均拉取失败 | 上游全部临时故障 | 管理员可通过 `POST /api/draws/manual` 手动补录当期开奖号和奖金 |
+| Workers AI 识图报错 `5016: submit 'agree'` | Meta Llama 视觉模型首次使用需同意官方开源协议 | 登录管理后台，进入 **设置 → 识图（OCR）双引擎**，点击 **「一键同意 Meta 模型协议」** 一次即可永久生效 |
 
 ---
 

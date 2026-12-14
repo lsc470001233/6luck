@@ -24,6 +24,7 @@ import type {
   SyncSourcePriority,
 } from '../../shared/types';
 import {
+  agreeWorkersAi,
   getSettings,
   loginAdmin,
   logoutAdmin,
@@ -116,6 +117,8 @@ export function SettingsModal({
   // OCR 设置
   const [ocrPriority, setOcrPriority] = useState<OcrPriority>('workers_ai_first');
   const [workersAiModel, setWorkersAiModel] = useState('@cf/meta/llama-3.2-11b-vision-instruct');
+  const [guestOcrDailyLimit, setGuestOcrDailyLimit] = useState<number>(3);
+  const [agreeingAi, setAgreeingAi] = useState(false);
   const [externalApiBaseUrl, setExternalApiBaseUrl] = useState('');
   const [externalApiKey, setExternalApiKey] = useState('');
   const [clearKey, setClearKey] = useState(false);
@@ -175,6 +178,7 @@ export function SettingsModal({
         setSettings(s);
         setOcrPriority(s.ocrPriority);
         setWorkersAiModel(s.workersAiModel);
+        setGuestOcrDailyLimit(s.guestOcrDailyLimit);
         setExternalApiBaseUrl(s.externalApiBaseUrl);
         setExternalApiModel(s.externalApiModel);
         setExternalApiKey('');
@@ -300,6 +304,7 @@ export function SettingsModal({
         notifyTarget: notifyTarget.trim() || undefined,
         clearNotifyTarget,
         notifyExtra,
+        guestOcrDailyLimit,
       });
       setSettings(updated);
       setExternalApiKey('');
@@ -337,6 +342,19 @@ export function SettingsModal({
       setFeedback({ type: 'err', text: err instanceof Error ? err.message : '测试推送失败' });
     } finally {
       setTestingNotify(false);
+    }
+  };
+
+  const handleAgreeWorkersAi = async () => {
+    setFeedback(null);
+    setAgreeingAi(true);
+    try {
+      const res = await agreeWorkersAi();
+      setFeedback({ type: res.ok ? 'ok' : 'err', text: res.message });
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : '提交协议失败' });
+    } finally {
+      setAgreeingAi(false);
     }
   };
 
@@ -999,10 +1017,44 @@ export function SettingsModal({
                 </div>
               </div>
 
+              {/* 游客每日识图限额 */}
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h4 className="text-sm font-semibold text-slate-800">游客（路人）每日拍照识图限额</h4>
+                  <p className="text-xs text-slate-500">
+                    按访客 IP 每日（北京时间零点重置）限制免费次数；填 0 表示禁止游客使用；管理员登录态始终不限次数
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5 text-xs text-slate-700">
+                  <input
+                    type="number"
+                    min={0}
+                    max={1000}
+                    value={guestOcrDailyLimit}
+                    onChange={(e) =>
+                      setGuestOcrDailyLimit(Math.max(0, Math.min(1000, Number(e.target.value) || 0)))
+                    }
+                    className="w-20 text-center rounded-lg border border-slate-300 bg-white py-1.5 text-sm font-semibold text-slate-900"
+                  />
+                  <span>次 / IP / 天</span>
+                </div>
+              </div>
+
               <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-slate-700 block">
-                  Cloudflare Workers AI 视觉模型名称
-                </label>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-semibold text-slate-700">
+                    Cloudflare Workers AI 视觉模型名称
+                  </label>
+                  <button
+                    type="button"
+                    disabled={agreeingAi}
+                    onClick={handleAgreeWorkersAi}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-amber-300 bg-amber-50 text-xs font-medium text-amber-900 hover:bg-amber-100 disabled:opacity-50 cursor-pointer"
+                  >
+                    {agreeingAi && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    一键同意 Meta 模型协议（解决 5016）
+                  </button>
+                </div>
                 <input
                   type="text"
                   value={workersAiModel}

@@ -60,6 +60,7 @@ export interface InternalSettings {
   notifyTarget: string;
   notifyExtra: string;
   notifyLastIssues: Record<string, string>;
+  guestOcrDailyLimit: number;
   updatedAt: string;
 }
 
@@ -101,6 +102,7 @@ interface SettingsRow {
   notify_target_enc?: string;
   notify_extra?: string;
   notify_last_issues_json?: string;
+  guest_ocr_daily_limit?: number;
   updated_at: string;
 }
 
@@ -236,6 +238,7 @@ export async function getInternalSettings(
       notifyTarget: '',
       notifyExtra: '',
       notifyLastIssues: {},
+      guestOcrDailyLimit: 3,
       updatedAt: '',
     };
   }
@@ -294,6 +297,10 @@ export async function getInternalSettings(
     notifyTarget: decryptedNotifyTarget,
     notifyExtra: row.notify_extra || '',
     notifyLastIssues,
+    guestOcrDailyLimit:
+      row.guest_ocr_daily_limit === undefined || row.guest_ocr_daily_limit === null
+        ? 3
+        : Math.max(0, Math.min(1000, Math.round(Number(row.guest_ocr_daily_limit)))),
     updatedAt: row.updated_at || '',
   };
 }
@@ -338,6 +345,7 @@ export async function getPublicSettings(
     hasNotifyTarget: Boolean(s.notifyTarget),
     notifyTargetMasked: maskApiKey(s.notifyTarget),
     notifyExtra: s.notifyExtra,
+    guestOcrDailyLimit: s.guestOcrDailyLimit,
     updatedAt: s.updatedAt,
   };
 }
@@ -371,6 +379,7 @@ export interface UpdateSettingsInput {
   notifyTarget?: string;
   clearNotifyTarget?: boolean;
   notifyExtra?: string;
+  guestOcrDailyLimit?: number;
 }
 
 export async function updateSettings(
@@ -417,6 +426,14 @@ export async function updateSettings(
   const notifyEnabled = typeof input.notifyEnabled === 'boolean' ? input.notifyEnabled : current.notifyEnabled;
   const notifyType = sanitizeNotifyType(input.notifyType ?? current.notifyType);
   const notifyExtra = (input.notifyExtra ?? current.notifyExtra).trim();
+  const rawGuestLimit =
+    input.guestOcrDailyLimit !== undefined
+      ? Math.round(Number(input.guestOcrDailyLimit))
+      : current.guestOcrDailyLimit;
+  const guestOcrDailyLimit = Number.isFinite(rawGuestLimit)
+    ? Math.max(0, Math.min(1000, rawGuestLimit))
+    : 3;
+
   let finalNotifyTarget = current.notifyTarget;
   if (input.clearNotifyTarget) {
     finalNotifyTarget = '';
@@ -443,8 +460,8 @@ export async function updateSettings(
         digit_sync_enabled, digit_sync_times,
         digit_last_auto_sync_slot, digit_last_auto_sync_at, digit_last_auto_sync_status,
         notify_enabled, notify_type, notify_target_enc, notify_extra, notify_last_issues_json,
-        updated_at
-      ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        guest_ocr_daily_limit, updated_at
+      ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         ocr_priority = excluded.ocr_priority,
         workers_ai_model = excluded.workers_ai_model,
@@ -472,6 +489,7 @@ export async function updateSettings(
         notify_type = excluded.notify_type,
         notify_target_enc = excluded.notify_target_enc,
         notify_extra = excluded.notify_extra,
+        guest_ocr_daily_limit = excluded.guest_ocr_daily_limit,
         updated_at = excluded.updated_at`,
     )
     .bind(
@@ -511,6 +529,7 @@ export async function updateSettings(
       encryptedNotifyTarget,
       notifyExtra,
       JSON.stringify(current.notifyLastIssues),
+      guestOcrDailyLimit,
       updatedAt,
     )
     .run();
@@ -550,6 +569,7 @@ export async function updateSettings(
     hasNotifyTarget: Boolean(finalNotifyTarget),
     notifyTargetMasked: maskApiKey(finalNotifyTarget),
     notifyExtra,
+    guestOcrDailyLimit,
     updatedAt,
   };
 }

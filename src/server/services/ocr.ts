@@ -839,3 +839,25 @@ export async function recognizeExtTicketImage(
 
   throw new Error(errors.join('；'));
 }
+
+/**
+ * 提交 Meta Llama 等模型在 Cloudflare Workers AI 首次使用所需的 'agree' 协议确认
+ */
+export async function agreeWorkersAiLicense(
+  ai: Ai,
+  model: string,
+): Promise<{ ok: boolean; message: string }> {
+  try {
+    await (ai as unknown as {
+      run: (model: string, input: Record<string, unknown>) => Promise<unknown>;
+    }).run(model, { prompt: 'agree' });
+    return { ok: true, message: `已成功为模型 ${model} 提交协议确认（agree），现在可以正常使用拍照识图` };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    // 某些情况下提交 agree 后模型可能返回空文本或提示已同意
+    if (/agreed|accepted|thank/i.test(msg)) {
+      return { ok: true, message: `模型 ${model} 协议已确认完成` };
+    }
+    return { ok: false, message: `提交协议失败：${msg}` };
+  }
+}

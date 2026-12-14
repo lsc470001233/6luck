@@ -1,5 +1,5 @@
 import { Camera, Loader2, Lock, Sparkles, Upload } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { DIGIT_GAME_META } from '../../shared/digits';
 import { EXT_GAME_META } from '../../shared/ext-games';
 import type {
@@ -9,9 +9,11 @@ import type {
   ExtLotteryType,
   ExtOcrResult,
   LotteryType,
+  OcrQuotaStatus,
   OcrResult,
 } from '../../shared/types';
 import {
+  fetchOcrQuota,
   ocrDigitTicketImage,
   ocrDltTicketImage,
   ocrExtTicketImage,
@@ -41,6 +43,7 @@ export function OcrUploader({
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [quota, setQuota] = useState<OcrQuotaStatus | null>(null);
   const [lastSummary, setLastSummary] = useState<{
     engineUsed: 'workers_ai' | 'external';
     fallbackUsed: boolean;
@@ -49,6 +52,16 @@ export function OcrUploader({
     notes: string;
     warnings: string[];
   } | null>(null);
+
+  const refreshQuota = useCallback(() => {
+    fetchOcrQuota()
+      .then((q) => setQuota(q))
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    refreshQuota();
+  }, [authenticated, refreshQuota]);
 
   const isDigit = lotteryType === 'fc3d' || lotteryType === 'pl3' || lotteryType === 'pl5';
   const isExt = lotteryType === 'kl8' || lotteryType === 'qlc' || lotteryType === 'qxc';
@@ -115,30 +128,35 @@ export function OcrUploader({
         });
         onRecognizedSsq(res);
       }
+      refreshQuota();
     } catch (err) {
       setError(err instanceof Error ? err.message : '识别失败，请稍后重试');
+      refreshQuota();
     } finally {
       setLoading(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
   };
 
-  if (!authenticated) {
+  const guestClosed = quota && !quota.isAdmin && quota.guestDailyLimit <= 0;
+  const guestExhausted = quota && !quota.isAdmin && quota.guestDailyLimit > 0 && quota.remaining === 0;
+
+  if (guestClosed) {
     return (
-      <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-8 text-center space-y-3">
-        <div className="w-11 h-11 mx-auto rounded-full bg-amber-100 text-amber-700 flex items-center justify-center">
+      <div className="rounded-xl border border-dashed border-[#D4DAE3] bg-[#FAFBFC] p-8 text-center space-y-3">
+        <div className="w-11 h-11 mx-auto rounded-full bg-amber-100 text-amber-800 flex items-center justify-center">
           <Lock className="w-5 h-5" />
         </div>
-        <h3 className="font-semibold text-slate-800">拍照识图需验证管理密码</h3>
-        <p className="text-sm text-slate-500 max-w-md mx-auto">
-          为防止他人盗刷 Cloudflare Workers AI 或外部视觉模型额度，图片识别功能需先登录管理密码。
+        <h3 className="font-bold text-[15px] text-[#111827]">当前未开放游客拍照识图</h3>
+        <p className="text-[14px] text-[#4B5563] max-w-md mx-auto">
+          管理员已将游客每日额度设为 0，请登录管理员密码后使用拍照识图。
         </p>
         <button
           type="button"
           onClick={onOpenSettings}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 text-white text-sm font-medium hover:bg-slate-800 cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#111827] text-white text-[14px] font-semibold hover:bg-slate-800 cursor-pointer"
         >
-          输入管理密码解锁
+          登录管理员模式
         </button>
       </div>
     );
@@ -146,12 +164,42 @@ export function OcrUploader({
 
   return (
     <div className="space-y-4">
+      {/* 配额状态条 */}
+      {quota && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[13px] px-3.5 py-2.5 rounded-xl bg-[#FAFBFC] border border-[#E2E6ED]">
+          {quota.isAdmin ? (
+            <span className="font-medium text-emerald-800">
+              管理员模式 · 拍照识图不限次数（当前游客限额：{quota.guestDailyLimit} 次/IP/天）
+            </span>
+          ) : (
+            <span className="text-[#4B5563]">
+              今日免费拍照识图剩余{' '}
+              <strong className={guestExhausted ? 'text-[#C81E1E]' : 'text-[#111827]'}>
+                {quota.remaining} / {quota.guestDailyLimit}
+              </strong>{' '}
+              次（北京时间零点重置）
+            </span>
+          )}
+          {!quota.isAdmin && (
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className="text-[13px] font-medium text-[#111827] hover:underline cursor-pointer"
+            >
+              管理员登录（不限次）
+            </button>
+          )}
+        </div>
+      )}
+
       <div
-        onClick={() => !loading && fileInputRef.current?.click()}
-        className={`relative rounded-xl border-2 border-dashed p-6 text-center transition ${
+        onClick={() => !loading && !guestExhausted && fileInputRef.current?.click()}
+        className={`relative rounded-xl border-2 border-dashed p-6 text-center motion-snappy ${
           loading
-            ? 'border-slate-200 bg-slate-50 cursor-wait'
-            : 'border-slate-300 hover:border-red-400 hover:bg-red-50/30 cursor-pointer'
+            ? 'border-[#E2E6ED] bg-[#FAFBFC] cursor-wait'
+            : guestExhausted
+              ? 'border-[#E2E6ED] bg-[#FAFBFC] opacity-60 cursor-not-allowed'
+              : 'border-[#D4DAE3] hover:border-[#C81E1E] hover:bg-red-50/20 cursor-pointer'
         }`}
       >
         <input
@@ -159,62 +207,67 @@ export function OcrUploader({
           type="file"
           accept="image/jpeg,image/png,image/webp"
           capture="environment"
+          disabled={loading || Boolean(guestExhausted)}
           className="hidden"
           onChange={(e) => handleFileChange(e.target.files?.[0])}
         />
 
         {loading ? (
           <div className="py-4 space-y-2">
-            <Loader2 className="w-8 h-8 mx-auto text-red-600 animate-spin" />
-            <p className="text-sm font-medium text-slate-700">正在识别{lotteryLabel}彩票号码，请稍候...</p>
-            <p className="text-xs text-slate-500">已自动按设置优先级路由视觉模型</p>
+            <Loader2 className="w-8 h-8 mx-auto text-[#C81E1E] animate-spin" />
+            <p className="text-[15px] font-semibold text-[#111827]">正在识别{lotteryLabel}彩票号码，请稍候...</p>
+            <p className="text-[13px] text-[#4B5563]">已自动按设置优先级路由视觉模型</p>
+          </div>
+        ) : guestExhausted ? (
+          <div className="py-4 space-y-2">
+            <Lock className="w-7 h-7 mx-auto text-[#4B5563]" />
+            <p className="text-[15px] font-semibold text-[#111827]">今日免费识图次数已用完</p>
+            <p className="text-[13px] text-[#4B5563]">
+              请明天零点后再试，或切换到「手动选号与粘贴」免费核对。
+            </p>
           </div>
         ) : (
           <div className="py-3 space-y-2.5">
-            <div className="flex justify-center gap-2 text-red-600">
+            <div className="flex justify-center gap-2 text-[#C81E1E]">
               <Camera className="w-7 h-7" />
               <Upload className="w-7 h-7" />
             </div>
-            <p className="text-sm font-medium text-slate-800">点击拍照或选择{lotteryLabel}彩票图片</p>
-            <p className="text-xs text-slate-500">
-              支持单式、复式、胆拖{lotteryType === 'dlt' ? '、追加' : ''}及多注票面；识别结果将自动填入下方列表供您人工核对
+            <p className="text-[15px] font-semibold text-[#111827]">点击拍照或选择{lotteryLabel}彩票图片</p>
+            <p className="text-[13px] text-[#4B5563]">
+              支持单式、复式、胆拖{lotteryType === 'dlt' ? '、追加' : ''}及多注票面；识别结果将自动填入右侧核对单
             </p>
           </div>
         )}
       </div>
 
       {previewUrl && (
-        <div className="flex items-start gap-3 rounded-xl bg-slate-50 border border-slate-200 p-3">
+        <div className="flex items-start gap-3 rounded-xl bg-[#FAFBFC] border border-[#E2E6ED] p-3.5 overflow-hidden">
           <img
             src={previewUrl}
             alt="已上传彩票预览"
-            className="w-20 h-20 object-cover rounded-lg border border-slate-200 shrink-0"
+            className="w-20 h-20 object-cover rounded-lg border border-[#E2E6ED] shrink-0"
           />
-          <div className="text-xs space-y-1.5 flex-1 min-w-0">
+          <div className="text-[13px] space-y-1.5 flex-1 min-w-0 break-words">
             {lastSummary && (
               <>
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 font-medium">
-                    <Sparkles className="w-3 h-3" />
+                  <span className="inline-flex items-center gap-1 font-semibold text-emerald-800">
+                    <Sparkles className="w-3.5 h-3.5" />
                     引擎：{lastSummary.engineUsed === 'workers_ai' ? 'Cloudflare Workers AI' : '外部视觉 API'}
                   </span>
                   {lastSummary.fallbackUsed && (
-                    <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
-                      已自动回退
-                    </span>
+                    <span className="text-amber-700 font-medium">· 已自动回退</span>
                   )}
                   {lastSummary.issue && (
-                    <span className="px-2 py-0.5 rounded-full bg-blue-100 text-blue-700">
-                      识别期号：{lastSummary.issue}
-                    </span>
+                    <span className="text-[#1D4ED8] font-medium">· 期号 {lastSummary.issue}</span>
                   )}
                 </div>
-                <p className="text-slate-600">
-                  成功解析 <strong>{lastSummary.count}</strong> 组{lotteryLabel}号码，请务必对照原票核对无误后再算奖。
+                <p className="text-[#4B5563]">
+                  成功解析 <strong className="text-[#111827]">{lastSummary.count}</strong> 组{lotteryLabel}号码，请对照原票核对无误后再算奖。
                 </p>
-                {lastSummary.notes && <p className="text-slate-500">模型备注：{lastSummary.notes}</p>}
+                {lastSummary.notes && <p className="text-[#4B5563]">模型备注：{lastSummary.notes}</p>}
                 {lastSummary.warnings.length > 0 && (
-                  <ul className="text-amber-700 list-disc pl-4 space-y-0.5">
+                  <ul className="text-amber-800 list-disc pl-4 space-y-0.5">
                     {lastSummary.warnings.map((w, idx) => (
                       <li key={idx}>{w}</li>
                     ))}
@@ -222,7 +275,18 @@ export function OcrUploader({
                 )}
               </>
             )}
-            {error && <p className="text-red-600 font-medium">{error}</p>}
+            {error && (
+              <div className="space-y-1.5">
+                <p className="text-[#C81E1E] font-medium break-all">{error}</p>
+                {error.includes('5016') && (
+                  <p className="text-[#111827] bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-2">
+                    提示：首次使用 Meta Llama 视觉模型需同意官方协议。请管理员打开右上角
+                    <strong>「设置 → 识图（OCR）双引擎」</strong>，点击
+                    <strong>「一键同意 Meta 模型协议」</strong>即可永久解决！
+                  </p>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}
