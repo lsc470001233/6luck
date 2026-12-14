@@ -16,28 +16,16 @@ import type {
 } from '../../shared/types';
 import type { InternalSettings } from '../db/settings';
 
-const OCR_SYSTEM_PROMPT = `你是一个专业的中国福利彩票“双色球”票面识别助手。
-请仔细识别图片中的双色球彩票信息，并严格仅输出一个 JSON 对象，不要包含任何额外的解释、问候语或 Markdown 以外的内容。
+const OCR_SYSTEM_PROMPT = `你是中国福利彩票“双色球”票面识别助手。请识别图片中的期号、玩法、倍数和全部红蓝球号码，仅输出严格合法的 JSON（不要包含注释、尾逗号或多余文字）。
 
-JSON 结构必须符合以下格式：
-{
-  "issue": "7位期号字符串，如 2026145；无法识别时为 null",
-  "entries": [
-    // 单式玩法示例（6个红球 01-33 + 1个蓝球 01-16）
-    { "type": "single", "reds": [1, 5, 12, 18, 25, 31], "blue": 8, "multiple": 1 },
-    // 复式玩法示例（红球>=6个或蓝球>=2个）
-    { "type": "multiple", "reds": [1, 5, 12, 18, 25, 31, 33], "blues": [8, 12], "multiple": 1 },
-    // 胆拖玩法示例
-    { "type": "dantuo", "redDan": [1, 5], "redTuo": [12, 18, 25, 31, 33], "blues": [8], "multiple": 1 }
-  ],
-  "notes": "如有模糊、反光或不确定的数字，在此简要说明，否则为空字符串"
-}
+输出格式示例：
+{"issue":"2026133","entries":[{"type":"single","reds":[15,21,23,26,27,31],"blue":16,"multiple":1}],"notes":""}
 
-识别注意事项：
-1. 红球号码范围 1-33，蓝球号码范围 1-16，所有号码输出为整数。
-2. 如果票面有多注单式号码（如 A/B/C/D/E 五注），请将每一注都作为独立对象放入 entries 数组中。
-3. 注意识别票面上的“倍数”（如 2倍、5倍），若未标明或为 1 倍则 multiple 填 1。
-4. 切勿编造票面上不存在的号码。`;
+规则：
+1. 红球范围 1-33，蓝球范围 1-16，均输出为整数。
+2. 票面有多注单式（如 A/B/C/D/E 五注）时，每注作为独立对象放入 entries。
+3. 复式用 {"type":"multiple","reds":[...],"blues":[...],"multiple":1}；胆拖用 {"type":"dantuo","redDan":[...],"redTuo":[...],"blues":[...],"multiple":1}。
+4. 无法识别期号时 issue 填 null，倍数未标明填 1，切勿编造号码。`;
 
 interface RawOcrPayload {
   issue?: unknown;
@@ -70,13 +58,62 @@ function normalizeIssue(val: unknown): string | null {
 function extractJsonString(rawText: string): string {
   const trimmed = rawText.trim();
   const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  if (fenced) return fenced[1].trim();
-  const firstBrace = trimmed.indexOf('{');
-  const lastBrace = trimmed.lastIndexOf('}');
+  let candidate = fenced ? fenced[1].trim() : trimmed;
+  const firstBrace = candidate.indexOf('{');
+  const lastBrace = candidate.lastIndexOf('}');
   if (firstBrace !== -1 && lastBrace > firstBrace) {
-    return trimmed.slice(firstBrace, lastBrace + 1);
+    candidate = candidate.slice(firstBrace, lastBrace + 1);
   }
-  return trimmed;
+  // 容错修复：移除模型可能输出的 JS 注释和尾逗号
+  return candidate
+    .replace(/\/\/[^\n\r]*/g, '')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/,\s*([}\]])/g, '$1');
+}
+
+/**
+ * 纯文本兜底提取双色球号码（兼容 A.15 21 23 26 27 31+16 x1 等常见票面行格式）
+ */
+function fallbackParseSsqPlainText(rawText: string): {
+  issue: string | null;
+  entries: TicketEntry[];
+  notes: string;
+  warnings: string[];
+} | null {
+  const issueMatch = rawText.match(/(?:开奖期|期号|第)\s*[:：]?\s*(20\d{5}|\d{5})/);
+  const issue = issueMatch ? normalizeIssue(issueMatch[1]) : null;
+
+  const entries: TicketEntry[] = [];
+  const lines = rawText.split(/\r?\n/);
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+
+    // 匹配形如 "A.15 21 23 26 27 31+16 x1" 或 "15 21 23 26 27 31 | 16 2倍"
+    const m = line.match(
+      /(?:^|[^\d])((?:\d{1,2}[\s,，]+){5}\d{1,2})\s*[+|｜\-－:：]\s*(\d{1,2})(?:\s*(?:[xX×*]|倍)\s*(\d{1,2})|\s*(\d{1,2})\s*倍)?/,
+    );
+    if (!m) continue;
+
+    const reds = (m[1].match(/\d{1,2}/g) ?? []).map(Number).sort((a, b) => a - b);
+    const blue = Number(m[2]);
+    const mult = Number(m[3] ?? m[4] ?? 1);
+    const multiple = Number.isInteger(mult) && mult >= 1 && mult <= 99 ? mult : 1;
+
+    const candidate: TicketEntry = { type: 'single', reds, blue, multiple };
+    if (!validateTicket(candidate)) {
+      entries.push(candidate);
+    }
+  }
+
+  if (entries.length === 0) return null;
+  return {
+    issue,
+    entries,
+    notes: '由视觉模型文本输出自动解析，请仔细核对原票号码',
+    warnings: [],
+  };
 }
 
 /**
@@ -95,7 +132,10 @@ export function parseOcrResponse(rawText: string): {
     const jsonStr = extractJsonString(rawText);
     parsed = JSON.parse(jsonStr) as RawOcrPayload;
   } catch {
-    throw new Error('视觉模型返回结果无法解析为 JSON');
+    const fallback = fallbackParseSsqPlainText(rawText);
+    if (fallback) return fallback;
+    const snippet = rawText.replace(/\s+/g, ' ').trim().slice(0, 140);
+    throw new Error(`视觉模型返回结果无法解析为 JSON（原始片段：${snippet || '空'}）`);
   }
 
   const issue = normalizeIssue(parsed.issue);
@@ -193,10 +233,17 @@ async function runWorkersAiOcr(
     temperature: 0.1,
   })) as { response?: string; choices?: Array<{ message?: { content?: string } }> };
 
-  const text =
+  const rawResp =
     response?.response ??
     response?.choices?.[0]?.message?.content ??
     (typeof response === 'string' ? response : '');
+
+  const text =
+    typeof rawResp === 'string'
+      ? rawResp
+      : rawResp && typeof rawResp === 'object'
+        ? JSON.stringify(rawResp)
+        : '';
 
   if (!text) {
     throw new Error('Workers AI 返回空内容');
@@ -370,27 +417,15 @@ export async function recognizeTicketImage(
   throw new Error(errors.join('；'));
 }
 
-const DLT_OCR_SYSTEM_PROMPT = `你是一个专业的中国体育彩票“超级大乐透”票面识别助手。
-请仔细识别图片中的超级大乐透彩票信息，并严格仅输出一个 JSON 对象，不要包含任何额外的解释或问候语。
+const DLT_OCR_SYSTEM_PROMPT = `你是中国体育彩票“超级大乐透”票面识别助手。请识别图片中的期号、玩法、倍数、是否追加以及全部前区和后区号码，仅输出严格合法的 JSON（不要包含注释、尾逗号或多余文字）。
 
-JSON 结构必须符合以下格式：
-{
-  "issue": "期号字符串，如 2026142 或 26142；无法识别时为 null",
-  "entries": [
-    // 单式（5个前区 01-35 + 2个后区 01-12）
-    { "type": "single", "fronts": [1, 8, 15, 23, 31], "backs": [3, 9], "multiple": 1, "additional": false },
-    // 复式（前区>5或后区>2）
-    { "type": "multiple", "fronts": [1, 8, 15, 23, 31, 35], "backs": [3, 9, 12], "multiple": 1, "additional": true },
-    // 胆拖
-    { "type": "dantuo", "frontDan": [1, 8], "frontTuo": [15, 23, 31, 35], "backDan": [3], "backTuo": [9, 12], "multiple": 1, "additional": false }
-  ],
-  "notes": "如有模糊、反光或不确定的数字，在此简要说明，否则为空字符串"
-}
+输出格式示例：
+{"issue":"2026142","entries":[{"type":"single","fronts":[1,8,15,23,31],"backs":[3,9],"multiple":1,"additional":false}],"notes":""}
 
-识别注意事项：
-1. 前区号码范围 1-35，后区号码范围 1-12，全部输出为整数。
-2. 请特别留意票面是否标注“追加投注”（每注 3 元）；若是则 additional 为 true，否则为 false。
-3. 多注单式请逐注放入 entries 数组。切勿编造票面上不存在的号码。`;
+规则：
+1. 前区范围 1-35，后区范围 1-12，全部输出为整数。
+2. 票面标注“追加投注”（每注 3 元）时 additional 为 true，否则为 false。
+3. 复式用 type="multiple"，胆拖用 {"type":"dantuo","frontDan":[...],"frontTuo":[...],"backDan":[...],"backTuo":[...],"multiple":1,"additional":false}。`;
 
 export function parseDltOcrResponse(rawText: string): {
   issue: string | null;

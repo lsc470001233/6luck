@@ -53,4 +53,45 @@ describe('OCR response parser', () => {
     expect(res.entries).toHaveLength(1);
     expect(res.warnings.length).toBeGreaterThan(0);
   });
+
+  it('repairs JSON with JS comments and trailing commas', () => {
+    const raw = `{
+      "issue": "2026133",
+      "entries": [
+        // 单式
+        { "type": "single", "reds": [15, 21, 23, 26, 27, 31], "blue": 16, "multiple": 1, },
+      ],
+      "notes": "",
+    }`;
+    const res = parseOcrResponse(raw);
+    expect(res.issue).toBe('2026133');
+    expect(res.entries).toHaveLength(1);
+  });
+
+  it('falls back to plain-text ticket parsing when model skips JSON', () => {
+    const raw = `
+玩法:双色球-单式
+A.15 21 23 26 27 31+16 x1
+B.16 19 20 24 27 32+07 x1
+C.05 11 15 16 22 32+09 x1
+D.11 17 19 20 29 33+15 x1
+E.08 10 22 25 26 30+13 x1
+开奖期:2026133 26-11-19
+`;
+    const res = parseOcrResponse(raw);
+    expect(res.issue).toBe('2026133');
+    expect(res.entries).toHaveLength(5);
+    expect(res.entries[0]).toEqual({
+      type: 'single',
+      reds: [15, 21, 23, 26, 27, 31],
+      blue: 16,
+      multiple: 1,
+    });
+    expect(res.entries[4]).toEqual({
+      type: 'single',
+      reds: [8, 10, 22, 25, 26, 30],
+      blue: 13,
+      multiple: 1,
+    });
+  });
 });
