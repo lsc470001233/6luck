@@ -39,7 +39,8 @@ export function OcrUploader({
   onRecognizedDigit,
   onRecognizedExt,
 }: OcrUploaderProps) {
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const galleryInputRef = useRef<HTMLInputElement>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -134,7 +135,8 @@ export function OcrUploader({
       refreshQuota();
     } finally {
       setLoading(false);
-      if (fileInputRef.current) fileInputRef.current.value = '';
+      if (galleryInputRef.current) galleryInputRef.current.value = '';
+      if (cameraInputRef.current) cameraInputRef.current.value = '';
     }
   };
 
@@ -193,7 +195,7 @@ export function OcrUploader({
       )}
 
       <div
-        onClick={() => !loading && !guestExhausted && fileInputRef.current?.click()}
+        onClick={() => !loading && !guestExhausted && galleryInputRef.current?.click()}
         className={`relative rounded-xl border-2 border-dashed p-6 text-center motion-snappy ${
           loading
             ? 'border-[#E2E6ED] bg-[#FAFBFC] cursor-wait'
@@ -202,10 +204,20 @@ export function OcrUploader({
               : 'border-[#D4DAE3] hover:border-[#C81E1E] hover:bg-red-50/20 cursor-pointer'
         }`}
       >
+        {/* 相册 / 文件选择器（不带 capture，手机上可自由选相册或拍照） */}
         <input
-          ref={fileInputRef}
+          ref={galleryInputRef}
           type="file"
-          accept="image/jpeg,image/png,image/webp"
+          accept="image/*"
+          disabled={loading || Boolean(guestExhausted)}
+          className="hidden"
+          onChange={(e) => handleFileChange(e.target.files?.[0])}
+        />
+        {/* 快捷直达后置相机 */}
+        <input
+          ref={cameraInputRef}
+          type="file"
+          accept="image/*"
           capture="environment"
           disabled={loading || Boolean(guestExhausted)}
           className="hidden"
@@ -227,12 +239,32 @@ export function OcrUploader({
             </p>
           </div>
         ) : (
-          <div className="py-3 space-y-2.5">
-            <div className="flex justify-center gap-2 text-[#C81E1E]">
-              <Camera className="w-7 h-7" />
-              <Upload className="w-7 h-7" />
+          <div className="py-3 space-y-3">
+            <p className="text-[15px] font-semibold text-[#111827]">上传或拍摄{lotteryLabel}彩票图片</p>
+            <div className="flex flex-wrap items-center justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  galleryInputRef.current?.click();
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#111827] text-white text-[14px] font-semibold hover:bg-slate-800 motion-snappy cursor-pointer"
+              >
+                <Upload className="w-4 h-4" />
+                从相册选择
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  cameraInputRef.current?.click();
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-[#D4DAE3] bg-white text-[#111827] text-[14px] font-semibold hover:bg-[#F6F7F9] motion-snappy cursor-pointer"
+              >
+                <Camera className="w-4 h-4" />
+                直接拍照
+              </button>
             </div>
-            <p className="text-[15px] font-semibold text-[#111827]">点击拍照或选择{lotteryLabel}彩票图片</p>
             <p className="text-[13px] text-[#4B5563]">
               支持单式、复式、胆拖{lotteryType === 'dlt' ? '、追加' : ''}及多注票面；识别结果将自动填入右侧核对单
             </p>
