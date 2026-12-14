@@ -16,14 +16,14 @@ import type {
 } from '../../shared/types';
 import type { InternalSettings } from '../db/settings';
 
-const OCR_SYSTEM_PROMPT = `你是中国福利彩票“双色球”票面识别助手。请识别图片中的期号、玩法、倍数和全部红蓝球号码，仅输出严格合法的 JSON（不要包含注释、尾逗号或多余文字）。
+const OCR_SYSTEM_PROMPT = `你是中国福利彩票“双色球”票面识别助手。请从上到下逐行识别图片中的每一注号码，严禁漏行或只输出第一行！仅输出严格合法的 JSON（不要包含注释、尾逗号或多余文字）。
 
-输出格式示例：
-{"issue":"2026133","entries":[{"type":"single","reds":[15,21,23,26,27,31],"blue":16,"multiple":1}],"notes":""}
+多注输出格式示例：
+{"issue":"2026001","entries":[{"type":"single","reds":[1,5,12,18,25,31],"blue":8,"multiple":1},{"type":"single","reds":[2,6,11,19,24,30],"blue":12,"multiple":1}],"notes":""}
 
-规则：
-1. 红球范围 1-33，蓝球范围 1-16，均输出为整数。
-2. 票面有多注单式（如 A/B/C/D/E 五注）时，每注作为独立对象放入 entries。
+严格规则：
+1. CRITICAL: 票面通常包含多行号码（如 A、B、C、D、E 五注，或序号 1、2、3、4、5）。你必须逐行读取全部每一行，并把所有行全部放入 entries 数组中，绝对不能只返回第一行！
+2. 红球范围 1-33，蓝球范围 1-16，均输出为整数。
 3. 复式用 {"type":"multiple","reds":[...],"blues":[...],"multiple":1}；胆拖用 {"type":"dantuo","redDan":[...],"redTuo":[...],"blues":[...],"multiple":1}。
 4. 无法识别期号时 issue 填 null，倍数未标明填 1，切勿编造号码。`;
 
@@ -213,7 +213,7 @@ async function runWorkersAiOcr(
   imageBytes: Uint8Array,
   mimeType: string,
   systemPrompt = OCR_SYSTEM_PROMPT,
-  userPrompt = '请识别这张中国福利彩票双色球票面的期号、玩法、倍数和全部红蓝球号码，并严格返回 JSON。',
+  userPrompt = '请从上到下逐行识别这张双色球彩票上的全部每一注号码（例如 A/B/C/D/E 全部行，不要遗漏任何一行）、期号和倍数，并严格返回完整 JSON。',
 ): Promise<string> {
   const dataUri = `data:${mimeType};base64,${uint8ArrayToBase64(imageBytes)}`;
   const response = (await (ai as unknown as {
@@ -229,7 +229,7 @@ async function runWorkersAiOcr(
         ],
       },
     ],
-    max_tokens: 1024,
+    max_tokens: 2048,
     temperature: 0.1,
   })) as { response?: string; choices?: Array<{ message?: { content?: string } }> };
 
@@ -256,7 +256,7 @@ async function runExternalVisionOcr(
   imageBytes: Uint8Array,
   mimeType: string,
   systemPrompt = OCR_SYSTEM_PROMPT,
-  userPrompt = '请识别这张中国福利彩票双色球票面的期号、玩法、倍数和全部红蓝球号码，并严格返回 JSON。',
+  userPrompt = '请从上到下逐行识别这张双色球彩票上的全部每一注号码（例如 A/B/C/D/E 全部行，不要遗漏任何一行）、期号和倍数，并严格返回完整 JSON。',
 ): Promise<string> {
   const baseUrl = settings.externalApiBaseUrl.replace(/\/+$/, '');
   const endpoint = baseUrl.endsWith('/chat/completions')
@@ -273,7 +273,7 @@ async function runExternalVisionOcr(
     body: JSON.stringify({
       model: settings.externalApiModel,
       temperature: 0.1,
-      max_tokens: 1024,
+      max_tokens: 2048,
       messages: [
         { role: 'system', content: systemPrompt },
         {
@@ -417,15 +417,16 @@ export async function recognizeTicketImage(
   throw new Error(errors.join('；'));
 }
 
-const DLT_OCR_SYSTEM_PROMPT = `你是中国体育彩票“超级大乐透”票面识别助手。请识别图片中的期号、玩法、倍数、是否追加以及全部前区和后区号码，仅输出严格合法的 JSON（不要包含注释、尾逗号或多余文字）。
+const DLT_OCR_SYSTEM_PROMPT = `你是中国体育彩票“超级大乐透”票面识别助手。请从上到下逐行识别图片中的每一注号码，严禁漏行或只输出第一行！仅输出严格合法的 JSON（不要包含注释、尾逗号或多余文字）。
 
-输出格式示例：
-{"issue":"2026142","entries":[{"type":"single","fronts":[1,8,15,23,31],"backs":[3,9],"multiple":1,"additional":false}],"notes":""}
+多注输出格式示例：
+{"issue":"2026001","entries":[{"type":"single","fronts":[1,8,15,23,31],"backs":[3,9],"multiple":1,"additional":false},{"type":"single","fronts":[2,9,16,24,32],"backs":[4,10],"multiple":1,"additional":false}],"notes":""}
 
-规则：
-1. 前区范围 1-35，后区范围 1-12，全部输出为整数。
-2. 票面标注“追加投注”（每注 3 元）时 additional 为 true，否则为 false。
-3. 复式用 type="multiple"，胆拖用 {"type":"dantuo","frontDan":[...],"frontTuo":[...],"backDan":[...],"backTuo":[...],"multiple":1,"additional":false}。`;
+严格规则：
+1. CRITICAL: 票面若有多注（如 ①②③④⑤ 或 A/B/C/D/E），必须全部逐行放入 entries 数组，绝不能只输出第一行！
+2. 前区范围 1-35，后区范围 1-12，全部输出为整数。
+3. 票面标注“追加投注”（每注 3 元）时 additional 为 true，否则为 false。
+4. 复式用 type="multiple"，胆拖用 {"type":"dantuo","frontDan":[...],"frontTuo":[...],"backDan":[...],"backTuo":[...],"multiple":1,"additional":false}。`;
 
 export function parseDltOcrResponse(rawText: string): {
   issue: string | null;
